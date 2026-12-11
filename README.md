@@ -1,87 +1,87 @@
-# MuvLuv Auto
+# MuvLuv Maze
 
-Bot del laberinto (Maze Dive) de **Muv-Luv Girls Garden X** de EROLABS, jugando
-en la app de Android dentro de un emulador (probado en MuMu Player 12).
+Maze Dive bot for **Muv-Luv Girls Garden X** (EROLABS), played in the Android
+app inside an emulator (tested on MuMu Player 12).
 
-Hay dos caminos:
+There are two drivers:
 
-- `api`: habla con la API del juego. Rápido, pero hoy el servidor rechaza el
-  token (401) y falta averiguar las cabeceras que pide.
-- `adb`: maneja el juego por pantalla. Funciona hoy. Reconoce las pantallas,
-  elige la ruta, salta batallas, compra en el tune-up y repite solo.
+- `api`: talks to the game API. Fast, but the server rejects the token (401)
+  today, and the required headers are still unknown.
+- `adb`: plays the game through the screen. It works today. It recognises the
+  screens, picks routes, skips battles, buys in the tune-up and loops.
 
-## Qué hace el camino ADB
+## What the ADB driver does
 
-1. Menú del laberinto → Prepare → Explore.
-2. Batallas: pulsa SKIP.
-3. Rutas: lee la etiqueta de cada nodo y **evita RISKY_BATTLE**.
-4. Reliquia: elige la carta de `adb.relic_pick`.
-5. Tienda de mitad de corrida: sale sin comprar (el oro es para el tune-up).
-6. Ayudantes: elige el tipo `adb.helper_type` y recluta el botón
+1. Maze menu, Prepare, Explore.
+2. Battles: taps SKIP.
+3. Routes: reads the label of each node and **avoids RISKY_BATTLE**.
+4. Relic: picks the card set by `adb.relic_pick`.
+5. Mid-run shop: leaves without buying, because the ore is kept for the tune-up.
+6. Helpers: picks the type set by `adb.helper_type` and joins the button set by
    `adb.helper_slot`.
-7. Formación: OK.
-8. Resumen y derrota: Next.
-9. Tune-up: pone el multiplicador en **MAX**, recorre Daily, Type Gear, Mining
-   y Artifacts y compra todo lo que pueda; después Done.
-10. Vuelve a empezar.
+7. Formation: OK.
+8. Summary and defeat: Next.
+9. Tune-up: sets the multiplier to **MAX**, visits Daily, Type Gear, Mining and
+   Artifacts, buys all it can, then taps Done.
+10. Starts a new run.
 
-## Instalación
+## Install
 
-1. Python 3.11 o más nuevo (probado con 3.15).
-2. En esta carpeta:
+1. Python 3.11 or newer (tested on 3.15).
+2. In this folder:
    ```
    python -m venv .venv
    .venv\Scripts\python.exe -m pip install -r requirements.txt
    ```
-3. MuMu Player encendido con el juego instalado y ADB activo.
-   La ruta de `adb.exe` y el puerto están en `config.yaml`.
+3. MuMu Player running with the game installed and ADB on. The path to
+   `adb.exe` and the port are in `config.yaml`.
 
-## Uso
+## Run
 
 ```
-iniciar.bat --driver adb            # bot por pantalla
-iniciar.bat --driver adb --dry-run  # solo dice qué pantalla ve
-token.bat                           # saca el token de la app (necesita root)
-plantillas.bat --snap route         # captura la pantalla para recortar plantillas
+iniciar.bat --driver adb            # bot through the screen
+iniciar.bat --driver adb --dry-run  # only prints the screen it sees
+token.bat                           # reads the app token (needs root)
+plantillas.bat --snap route         # screenshots the screen to cut templates
 ```
 
-También se puede lanzar el `.exe` compilado:
+You can also run the built `.exe`:
 
 ```
 build_exe.bat
 dist\MuvLuvAuto.exe --driver adb
 ```
 
-El `.exe` crea `config.yaml`, `logs/` y `assets/templates/` al lado de sí mismo.
+The `.exe` writes `config.yaml`, `logs/` and `assets/templates/` next to itself.
 
-## Configuración (`config.yaml`)
+## Config (`config.yaml`)
 
-| Clave | Qué hace |
+| Key | Meaning |
 | --- | --- |
-| `adb.relic_pick` | 1..3: qué carta de reliquia elegir |
-| `adb.helper_type` | 1..3: tipo de ayudante (1 físico, 2 EN, 3 ágil) |
-| `adb.helper_slot` | 1..6: qué botón Join pulsar |
-| `adb.tuneup_buy` | `true` gasta el oro en el tune-up final, con multiplicador MAX |
-| `adb.poll` | segundos entre capturas |
-| `run.max_commands` | tope de pasos por sesión |
+| `adb.relic_pick` | 1..3: which relic card to pick |
+| `adb.helper_type` | 1..3: helper type (1 physical, 2 EN, 3 agile) |
+| `adb.helper_slot` | 1..6: which Join button to tap |
+| `adb.tuneup_buy` | `true` spends the ore in the final tune-up with MAX |
+| `adb.poll` | seconds between screenshots |
+| `run.max_commands` | step limit per session |
 
-## Límites conocidos
+## Known limits
 
-- No lee la vida del equipo: no busca descanso ni compra Life Core.
-- La reliquia y el ayudante se eligen por posición, no por su texto.
-- Las plantillas son de 3440x1440. Si cambias la resolución del emulador,
-  hay que rehacerlas con `tools/grab_templates.py`.
-- Usar automatización puede ir contra los Términos de Servicio del juego.
+- It does not read team HP, so it never rests and never buys Life Core.
+- Relic and helper are chosen by position, not by their text.
+- Templates are for 3440x1440. If you change the emulator resolution, cut them
+  again with `tools/grab_templates.py`.
+- Automation can break the game Terms of Service.
 
-## Pruebas
+## Tests
 
 ```
 python tests/test_strategy.py
 python tests/test_flow.py
 ```
 
-## Créditos
+## Credits
 
-La lógica de decisión sale de [Oxcygen/muvluv-auto-maze](https://github.com/Oxcygen/muvluv-auto-maze)
-(MIT). La estructura y el control de bloqueo, de
+The decision logic comes from [Oxcygen/muvluv-auto-maze](https://github.com/Oxcygen/muvluv-auto-maze)
+(MIT). The layout and the lock handling come from
 [leydddddd/MuvLuvAssist](https://github.com/leydddddd/MuvLuvAssist) (GPL-3.0).
