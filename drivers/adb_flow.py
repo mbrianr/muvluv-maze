@@ -265,7 +265,7 @@ class AdbFlow:
             diff += abs(a - b)
         return 1.0 - diff / (255.0 * len(pixels))
 
-    def clusters(self, image, box, test) -> list[tuple[int, int]]:
+    def clusters(self, image, box, test, min_cells: int = 12) -> list[tuple[int, int]]:
         """Centros de las zonas que cumplen `test`: rejilla gruesa + grupos."""
         box = self._box(image, box)
         crop = image.convert("RGB").crop(box)
@@ -292,7 +292,7 @@ class AdbFlow:
                             marked.remove(neighbour)
                             group.append(neighbour)
                             queue.append(neighbour)
-            if len(group) < 12:
+            if len(group) < min_cells:
                 continue
             gx = sum(p[0] for p in group) / len(group)
             gy = sum(p[1] for p in group) / len(group)
@@ -308,11 +308,17 @@ class AdbFlow:
         return [c for c in centers if c[0] < 2450 or c[0] > 2900]
 
     def purchase_buttons(self, image) -> list[tuple[int, int]]:
-        """Botones "Purchase" del tune-up: rojo oscuro (99, 28, 54)."""
+        """Botones "Purchase" del tune-up: rojo oscuro (99, 28, 54).
+
+        Pide un grupo grande: el botón mide unos 480x90. Sin esto, los trozos
+        rojos de los iconos cuentan como botones y el bot pulsa donde no hay
+        nada que comprar.
+        """
         return self.clusters(
             image,
             PURCHASE_BOX,
             lambda p: 70 < p[0] < 140 and p[1] < 95 and 25 < p[2] < 115 and p[0] > p[1] + 30,
+            min_cells=90,
         )
 
     def classify(self, image) -> str:
@@ -524,24 +530,52 @@ class AdbFlow:
         picked = [entry for entry in entries if entry[0] in chosen]
         return picked or None
 
-    def buy_current(self, image, tries: int = 16, pause: float | None = None) -> int:
-        """Compra lo que se pueda en la pantalla actual del tune-up."""
+    def changed(self, before, after, box=PURCHASE_BOX, min_fraction: float = 0.005) -> bool:
+        """True si la zona de compra cambió de verdad entre las dos capturas.
+
+        Cuenta los píxeles que cambian mucho (>40). Una compra mueve el stock,
+        el nivel y el oro; el brillo de adorno no llega a ese umbral.
+        """
+        area = self._box(after, box)
+        one = before.convert("L").crop(area)
+        other = after.convert("L").crop(area)
+        if one.size != other.size:
+            return True
+        data = list(ImageChops.difference(one, other).getdata())
+        moved = sum(1 for value in data if value > 40)
+        return moved / len(data) > min_fraction
+
+    def buy_current(self, image, tries: int = 12, pause: float | None = None) -> int:
+        """Compra lo que se pueda en la pantalla actual del tune-up.
+
+        Corta cuando la pantalla no cambia: el botón sigue ahí (límite diario
+        alcanzado, oro agotado o nivel al máximo) pero la compra ya no ocurre.
+        """
         bought = 0
         pause = pause or max(1.0, self.poll * 0.6)
         if self.mult_state_retry(image) != "max":
             image = self.set_max_multiplier(image)
+        quiet = 0
         for _ in range(tries):
             buttons = self.purchase_buttons(image)
             if not buttons:
                 break
+            before = image
             self.adb.tap(*buttons[0])
-            bought += 1
             time.sleep(pause)
             image = self.adb.screencap()
             if self.classify(image) == "confirm":
                 self.adb.tap(*self._point(image, POINT_CONFIRM))
                 time.sleep(pause)
                 image = self.adb.screencap()
+            if self.changed(before, image):
+                bought += 1
+                quiet = 0
+                continue
+            quiet += 1
+            if quiet >= 2:
+                self.log.info("tune-up: dos compras sin efecto, corto aquí")
+                break
         return bought
 
     def shop_tuneup(self, image, tries: int = 16) -> int:
