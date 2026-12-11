@@ -62,8 +62,14 @@ class Window:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         root.title(f"MuvLuv Maze {update.VERSION}")
-        root.minsize(680, 700)
-        root.geometry("720x900")
+        # Tamaño según la pantalla: si la ventana es más alta que el escritorio,
+        # el registro queda cortado abajo.
+        screen_w = root.winfo_screenwidth()
+        screen_h = root.winfo_screenheight()
+        width = min(740, screen_w - 60)
+        height = min(900, screen_h - 90)
+        root.geometry(f"{width}x{height}+{max(0, (screen_w - width) // 2)}+{max(0, (screen_h - height) // 2)}")
+        root.minsize(min(660, width), min(620, height))
         root.configure(bg=BG)
         self.cfg = cfg_mod.load()
         self.lines: queue.Queue[str] = queue.Queue()
