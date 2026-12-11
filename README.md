@@ -58,8 +58,8 @@ dist\MuvLuvAuto.exe                 # opens the window
 The `.exe` has no console window: it opens the window, and the bot output goes
 to the log inside it. Use the source (or `iniciar.bat`) when you want the
 command line. The `.exe` writes `config.yaml`, `logs/` and `assets/templates/`
-next to itself. The icon comes from `assets/maze.ico` (drawn by
-`tools/make_icon.py`).
+next to itself. The icon comes from `assets/maze.ico`, which
+`tools/make_icon.py` makes from `assets/app.png`.
 
 ## Config (`config.yaml`)
 
