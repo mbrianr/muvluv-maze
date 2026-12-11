@@ -74,7 +74,6 @@ The `.exe` writes `config.yaml`, `logs/` and `assets/templates/` next to itself.
 - Automation can break the game Terms of Service.
 
 ## Tests
-
 ```
 python tests/test_strategy.py
 python tests/test_flow.py
