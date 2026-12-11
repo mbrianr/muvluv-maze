@@ -72,6 +72,22 @@ The `.exe` writes `config.yaml`, `logs/` and `assets/templates/` next to itself.
 | `adb.poll` | seconds between screenshots |
 | `run.max_commands` | step limit per session |
 
+## Releases and updates
+
+Every tag `v*` builds the `.exe` on GitHub Actions and publishes it in
+Releases. You do not compile by hand:
+
+```
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+The tag also writes its number into the `.exe`. When the window starts, it asks
+GitHub for the newest release. If there is a newer one, a button opens the
+download page.
+
+`MuvLuvAuto.exe --version` prints the number.
+
 ## Known limits
 
 - The start area is read with digit templates (`digit_0..9.png`). If you

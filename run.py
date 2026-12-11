@@ -37,11 +37,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--local", help="ruta de config.local.yaml")
     parser.add_argument("--verbose", action="store_true", help="detalle de cada puntaje")
     parser.add_argument("--driver-info", action="store_true", help="solo probar la conexión y salir")
+    parser.add_argument("--version", action="store_true", help="muestra la versión y sale")
     return parser
 
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+    from core import update as update_mod
+
+    if args.version:
+        print(f"MuvLuvAuto {update_mod.VERSION}")
+        return 0
     cfg = cfg_mod.load(args.config, args.local)
 
     driver_name = args.driver or cfg_mod.get(cfg, "run.driver", "api")

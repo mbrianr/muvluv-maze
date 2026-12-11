@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import queue
 import subprocess
+import webbrowser
 import sys
 import threading
 from pathlib import Path
@@ -22,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from core import config as cfg_mod  # noqa: E402
 from core import paths  # noqa: E402
+from core import update  # noqa: E402
 
 # Orden de compra del tune-up: pestaña -> (nombre en config, texto en pantalla).
 ITEMS = [
@@ -45,7 +47,7 @@ TAIL = 400  # líneas que se quedan en el registro
 class Window:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
-        root.title("MuvLuv Maze")
+        root.title(f"MuvLuv Maze v{update.VERSION}")
         root.minsize(560, 620)
         self.cfg = cfg_mod.load()
         self.lines: queue.Queue[str] = queue.Queue()
@@ -69,8 +71,15 @@ class Window:
         self._buttons(frame, 3)
         self._log(frame, 4)
 
+        bottom = ttk.Frame(root)
+        bottom.pack(fill="x", side="bottom")
         self.status = tk.StringVar(value="Listo.")
-        ttk.Label(root, textvariable=self.status, relief="sunken", anchor="w").pack(fill="x", side="bottom")
+        ttk.Label(bottom, textvariable=self.status, relief="sunken", anchor="w").pack(fill="x")
+        self.version_bar = ttk.Frame(bottom)
+        self.version_bar.pack(fill="x")
+        self.version_text = tk.StringVar(value=f"Versión {update.VERSION}")
+        ttk.Label(self.version_bar, textvariable=self.version_text, anchor="w").pack(side="left")
+        threading.Thread(target=self._check_update, daemon=True).start()
 
         self.root.after(200, self._drain)
 
@@ -216,6 +225,19 @@ class Window:
         if self.process and self.process.poll() is None:
             self.process.terminate()
             self.status.set("Parado.")
+
+    def _check_update(self) -> None:
+        found = update.check()
+        if found:
+            self.root.after(0, self._show_update, *found)
+
+    def _show_update(self, version: str, url: str) -> None:
+        self.version_text.set(f"Versión {update.VERSION} — hay {version}")
+        ttk.Button(
+            self.version_bar,
+            text=f"Descargar {version}",
+            command=lambda: webbrowser.open(url),
+        ).pack(side="right")
 
     def _drain(self) -> None:
         while True:
