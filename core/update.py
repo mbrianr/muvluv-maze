@@ -13,7 +13,7 @@ import json
 import urllib.request
 from urllib.error import URLError
 
-VERSION = "0.2.5"
+VERSION = "0.2.6"
 REPO = "mbrianr/muvluv-maze"
 RELEASES = f"https://github.com/{REPO}/releases"
 LATEST_API = f"https://api.github.com/repos/{REPO}/releases/latest"

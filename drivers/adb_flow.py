@@ -96,6 +96,12 @@ POINT_AREA_UP = (2953, 512)
 POINT_PREPARE = (2700, 1190)
 POINT_PREPARE_TAP = (2752, 1190)
 POINT_EXPLORE = (2780, 1342)
+# Zonas de los dos botones. Un solo píxel falla mientras la pantalla entra:
+# en el menú el 38% de la caja de Prepare es rosa, y en preparación el 50% de
+# la de Explore. Se mira la proporción, no un punto.
+PREPARE_BOX = (2580, 1120, 3020, 1260)
+EXPLORE_BOX = (2540, 1280, 3020, 1400)
+PINK_MIN = 0.2
 
 # Tune-up: botones Suspend (oscuro) y Done (blanco).
 POINT_SUSPEND = (2338, 1341)
@@ -321,6 +327,19 @@ class AdbFlow:
             min_cells=90,
         )
 
+    def pink_ratio(self, image, box) -> float:
+        """Proporción de rosa fuerte en una zona (0..1)."""
+        data = image.convert("RGB").crop(self._box(image, box)).tobytes()
+        if not data:
+            return 0.0
+        pixels = len(data) // 3
+        pink = 0
+        for index in range(0, len(data), 3):
+            r, g, b = data[index], data[index + 1], data[index + 2]
+            if r > 240 and g < 130 and b > 90:
+                pink += 1
+        return pink / pixels
+
     def classify(self, image) -> str:
         # El título manda: es lo más estable entre pantallas.
         title, score = self.match_title(image)
@@ -328,7 +347,7 @@ class AdbFlow:
             return title
         if _is_blue(image.getpixel(self._point(image, POINT_SKIP))):
             return "battle"
-        if _is_pink(image.getpixel(self._point(image, POINT_EXPLORE))):
+        if self.pink_ratio(image, EXPLORE_BOX) > PINK_MIN:
             return "prep"
         if _is_pink(image.getpixel(self._point(image, POINT_OK))) and _is_light_grey(
             image.getpixel(self._point(image, POINT_RESET))
@@ -349,7 +368,7 @@ class AdbFlow:
             image.getpixel(self._point(image, POINT_SUSPEND))
         ):
             return "tuneup"
-        if _is_light_pink(image.getpixel(self._point(image, POINT_PREPARE))):
+        if self.pink_ratio(image, PREPARE_BOX) > PINK_MIN:
             return "menu"
         if joins or _is_light_grey(image.getpixel(self._point(image, POINT_LEAVE))):
             return "shop"
