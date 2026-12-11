@@ -443,6 +443,9 @@ class AdbFlow:
 
     def read_area(self, image=None, tries: int = 4) -> int | None:
         """Número de Start Area. Reintenta porque la cifra se dibuja animada."""
+        if not self.area_reader.has_templates():
+            self.log.error(f"faltan las plantillas del area en {self.templates}: digit_0..9.png")
+            return None
         for attempt in range(tries):
             if image is None:
                 image = self.adb.screencap()

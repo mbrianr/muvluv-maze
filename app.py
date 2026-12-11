@@ -26,8 +26,18 @@ for name in ("config.yaml", "requirements.txt"):
         shutil.copy2(bundled, target)
 
 target_templates = HOME / "assets" / "templates"
-if not target_templates.exists() and (HERE / "assets" / "templates").exists():
-    shutil.copytree(HERE / "assets" / "templates", target_templates)
+bundle_templates = HERE / "assets" / "templates"
+if bundle_templates.exists():
+    # Copia las plantillas que falten: si la carpeta ya existe de antes, se
+    # queda sin las nuevas (por ejemplo digit_0..9.png).
+    target_templates.mkdir(parents=True, exist_ok=True)
+    for item in bundle_templates.rglob("*"):
+        if not item.is_file():
+            continue
+        target = target_templates / item.relative_to(bundle_templates)
+        if not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(item, target)
 
 import run  # noqa: E402
 

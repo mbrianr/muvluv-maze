@@ -81,6 +81,9 @@ class AreaReader:
         self.templates = Path(templates)
         self._cache: dict[str, Image.Image] = {}
 
+    def has_templates(self) -> bool:
+        return any(self.templates.glob("digit_*.png"))
+
     def template(self, digit: int):
         key = str(digit)
         if key not in self._cache:
