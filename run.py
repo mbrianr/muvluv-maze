@@ -67,6 +67,7 @@ def main(argv=None) -> int:
             helper_type=int(cfg_mod.get(cfg, "adb.helper_type", 2)),
             buy_tuneup=bool(cfg_mod.get(cfg, "adb.tuneup_buy", True)),
             target_area=int(cfg_mod.get(cfg, "adb.target_area", 0) or 0),
+            tuneup_items=cfg_mod.get(cfg, "tuneup.items", {}) or {},
         )
         log.info(f"conductor: adb {flow.adb.serial} ({flow.adb.package})")
         if args.driver_info:

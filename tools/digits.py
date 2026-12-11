@@ -25,15 +25,21 @@ GLYPH_SIZE = (48, 80)
 # Diferencia media aceptada (0 = igual, 255 = nada que ver).
 MAX_DIFF = 45.0
 
+# Umbrales de oscuridad: el primero para texto ya dibujado, el segundo para
+# el texto que aún se está aclarando con la animación.
+THRESHOLDS = (120, 165)
 
-def _binarize(crop):
+
+def _binarize(crop, threshold: int = 120):
     """Texto oscuro sobre fondo claro: el digito se queda en blanco."""
-    return crop.convert("L").point(lambda value: 255 if value < 120 else 0)
+    return crop.convert("L").point(lambda value: 255 if value < threshold else 0)
 
 
-def glyph_boxes(crop, min_width: int = 15, min_height: int = 40) -> list[tuple[int, int, int, int]]:
+def glyph_boxes(
+    crop, min_width: int = 15, min_height: int = 40, threshold: int = 120
+) -> list[tuple[int, int, int, int]]:
     """Cajas (izquierda, arriba, derecha, abajo) de cada digito del recorte."""
-    image = _binarize(crop)
+    image = _binarize(crop, threshold)
     width, height = image.size
     pixels = image.load()
 
@@ -59,8 +65,8 @@ def glyph_boxes(crop, min_width: int = 15, min_height: int = 40) -> list[tuple[i
     return boxes
 
 
-def glyph_image(crop, box) -> Image.Image:
-    return _binarize(crop).crop(box).resize(GLYPH_SIZE)
+def glyph_image(crop, box, threshold: int = 120) -> Image.Image:
+    return _binarize(crop, threshold).crop(box).resize(GLYPH_SIZE)
 
 
 def number_box(image) -> tuple[int, int, int, int]:
@@ -84,12 +90,12 @@ class AreaReader:
             self._cache[key] = Image.open(path).convert("L").resize(GLYPH_SIZE)
         return self._cache[key]
 
-    def digits(self, image) -> list[tuple[int, float, Image.Image]]:
+    def digits(self, image, threshold: int = 120) -> list[tuple[int, float, Image.Image]]:
         """Lista de (digito, diferencia, imagen normalizada) de cada digito."""
         crop = image.crop(number_box(image))
         found = []
-        for box in glyph_boxes(crop):
-            glyph = glyph_image(crop, box)
+        for box in glyph_boxes(crop, threshold=threshold):
+            glyph = glyph_image(crop, box, threshold)
             pixels = list(glyph.getdata())
             best, best_diff = -1, 1e9
             for digit in range(10):
@@ -105,12 +111,16 @@ class AreaReader:
 
     def read(self, image) -> int | None:
         """Numero del Start Area, o None si no se puede leer con confianza."""
-        found = self.digits(image)
-        if not found or len(found) > 4:
-            return None
-        text = ""
-        for digit, diff, _ in found:
-            if digit < 0 or diff > MAX_DIFF:
-                return None
-            text += str(digit)
-        return int(text)
+        for threshold in THRESHOLDS:
+            found = self.digits(image, threshold)
+            if not found or len(found) > 4:
+                continue
+            text = ""
+            for digit, diff, _ in found:
+                if digit < 0 or diff > MAX_DIFF:
+                    text = ""
+                    break
+                text += str(digit)
+            if text:
+                return int(text)
+        return None

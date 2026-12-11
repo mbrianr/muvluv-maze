@@ -8,6 +8,7 @@ config.yaml. La ventana no toca el juego: solo lanza run.py.
 
 from __future__ import annotations
 
+import os
 import queue
 import subprocess
 import sys
@@ -22,11 +23,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from core import config as cfg_mod  # noqa: E402
 from core import paths  # noqa: E402
 
-# Orden de compra del tune-up: pestaña -> items, en el orden de la pantalla.
+# Orden de compra del tune-up: pestaña -> (nombre en config, texto en pantalla).
 ITEMS = [
-    ("daily", "Daily", ["skillBook1", "skillBook2", "disk", "unit"]),
-    ("type_gear", "Type Gear", ["physics", "en", "agility"]),
-    ("artifacts", "Artifacts", ["physics", "en", "agility"]),
+    (
+        "daily",
+        "Daily",
+        [
+            ("skillBook1", "Skill Report I"),
+            ("skillBook2", "Skill Report II"),
+            ("disk", "Disk"),
+            ("unit", "Unit"),
+        ],
+    ),
+    ("type_gear", "Type Gear", [("physics", "Physical"), ("en", "EN"), ("agility", "Agile")]),
+    ("artifacts", "Artifacts", [("physics", "Physical"), ("en", "EN"), ("agility", "Agile")]),
 ]
 
 TAIL = 400  # líneas que se quedan en el registro
@@ -99,11 +109,13 @@ class Window:
             column += 1
             chosen = saved.get(key)
             self.items[key] = {}
-            for row_index, name in enumerate(names):
+            for row_index, (name, title) in enumerate(names):
                 value = tk.BooleanVar(value=True if chosen is None else name in chosen)
                 self.items[key][name] = value
-                ttk.Checkbutton(inner, text=name, variable=value).grid(row=row_index, column=0, sticky="w")
-        ttk.Label(box, text="Mining no tiene items que elegir.").grid(row=3, column=0, columnspan=3, sticky="w")
+                ttk.Checkbutton(inner, text=title, variable=value).grid(row=row_index, column=0, sticky="w")
+        ttk.Label(box, text="Mining no tiene items que elegir: se compra lo que salga.").grid(
+            row=3, column=0, columnspan=3, sticky="w"
+        )
 
     def _buttons(self, parent, row: int) -> None:
         box = ttk.Frame(parent)
@@ -130,7 +142,7 @@ class Window:
     def values(self) -> dict:
         items = {}
         for key, _title, names in ITEMS:
-            items[key] = [name for name in names if self.items[key][name].get()]
+            items[key] = [name for name, _ in names if self.items[key][name].get()]
         return {
             "run": {"driver": "adb"},
             "adb": {
@@ -188,7 +200,9 @@ class Window:
             text=True,
             encoding="utf-8",
             errors="replace",
-            env={**__import__("os").environ, "PYTHONUNBUFFERED": "1"},
+            env={**os.environ, "PYTHONUNBUFFERED": "1"},
+            # Sin esto, el .exe abre otra ventana de cmd para el bot.
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         threading.Thread(target=self._reader, args=(self.process,), daemon=True).start()
         self.status.set("Corriendo...")
@@ -218,7 +232,22 @@ class Window:
         self.root.after(200, self._drain)
 
 
+def hide_console() -> None:
+    """Cierra la ventana de cmd que abre el .exe al arrancar la ventana."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        window = ctypes.windll.kernel32.GetConsoleWindow()  # type: ignore[attr-defined]
+        if window:
+            ctypes.windll.user32.ShowWindow(window, 0)  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001 - sin consola no hay nada que ocultar
+        pass
+
+
 def main() -> int:
+    hide_console()
     root = tk.Tk()
     Window(root)
     root.mainloop()

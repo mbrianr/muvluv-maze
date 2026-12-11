@@ -66,6 +66,19 @@ TUNEUP_TABS = [
 ]
 PURCHASE_BOX = (1400, 380, 3150, 1120)
 
+# Sub-pestañas de cada pestaña: (nombre en config, punto donde se tocan).
+# Mining no tiene: se compra lo que muestre la pantalla.
+TUNEUP_SUBTABS = {
+    "daily": [
+        ("skillBook1", (920, 250)),
+        ("skillBook2", (1240, 250)),
+        ("disk", (1540, 250)),
+        ("unit", (1850, 250)),
+    ],
+    "type_gear": [("physics", (920, 250)), ("en", (1240, 250)), ("agility", (1540, 250))],
+    "artifacts": [("physics", (920, 250)), ("en", (1240, 250)), ("agility", (1540, 250))],
+}
+
 # Tune-up: la caja gris del multiplicador (x1, x10, MAX). Al pulsarla cambia.
 POINT_MULT = (2807, 257)
 MULT_BOX = (2730, 240, 2880, 285)
@@ -144,6 +157,7 @@ class AdbFlow:
         buy_tuneup: bool = True,
         poll: float = 2.0,
         target_area: int = 0,
+        tuneup_items: dict | None = None,
     ) -> None:
         self.cfg = adb_cfg or {}
         self.log = log
@@ -158,6 +172,7 @@ class AdbFlow:
         self.helper_slot = max(1, int(helper_slot))
         self.buy_tuneup = bool(buy_tuneup)
         self.target_area = max(0, int(target_area or 0))
+        self.tuneup_items = tuneup_items or {}
         self.snap_tuneup = bool(self.cfg.get("snap_tuneup", True))
         self.templates = Path(self.cfg.get("templates_dir") or paths.asset("assets", "templates"))
         if not self.templates.is_absolute():
@@ -426,9 +441,18 @@ class AdbFlow:
                 best, best_diff = name, diff
         return best if best_diff < 20 else None
 
-    def read_area(self, image) -> int | None:
-        """Número de Start Area que muestra el menú del laberinto."""
-        return self.area_reader.read(image)
+    def read_area(self, image=None, tries: int = 4) -> int | None:
+        """Número de Start Area. Reintenta porque la cifra se dibuja animada."""
+        for attempt in range(tries):
+            if image is None:
+                image = self.adb.screencap()
+            value = self.area_reader.read(image)
+            if value is not None:
+                return value
+            if attempt + 1 < tries:
+                time.sleep(0.5)
+                image = None
+        return None
 
     def select_area(self, image, target: int | None = None, tries: int = 40) -> str:
         """Pulsa las flechas del menú hasta que el Start Area sea el pedido."""
@@ -438,64 +462,108 @@ class AdbFlow:
         current = self.read_area(image)
         if current is None:
             return "no pude leer el area"
+        self.log.info(f"area: {current} -> {target}")
         for _ in range(tries):
             if current == target:
                 return f"area en {target}"
             point = POINT_AREA_UP if target > current else POINT_AREA_DOWN
             self.adb.tap(*self._point(image, point))
             time.sleep(max(0.7, self.poll * 0.5))
+            value = self.read_area()
             image = self.adb.screencap()
-            value = None
-            for _ in range(3):
-                # La cifra se dibuja con una animación: reintentar la lectura.
-                value = self.read_area(image)
-                if value is not None:
-                    break
-                time.sleep(0.4)
-                image = self.adb.screencap()
             if value is None or value == current:
                 return f"el area no cambia, se queda en {current}"
             current = value
         return f"area en {current}, queria {target}"
 
+    def mult_state_retry(self, image=None, tries: int = 4) -> str | None:
+        """Estado del multiplicador. Reintenta: la caja se anima al abrir."""
+        for attempt in range(tries):
+            if image is None:
+                image = self.adb.screencap()
+            state = self.mult_state(image)
+            if state is not None:
+                return state
+            if attempt + 1 < tries:
+                time.sleep(0.5)
+                image = None
+        return None
+
     def set_max_multiplier(self, image):
         """Deja el multiplicador del tune-up en MAX y devuelve la captura."""
         pause = max(0.8, self.poll * 0.5)
         for _ in range(4):
-            if self.mult_state(image) == "max":
+            state = self.mult_state_retry(image)
+            if state == "max":
+                break
+            if state is None:
+                # Sin lectura no se pulsa a ciegas: el ciclo vuelve a x1.
+                self.log.warn("tune-up: no veo el multiplicador, no lo toco")
                 break
             self.adb.tap(*self._point(image, POINT_MULT))
             time.sleep(pause)
             image = self.adb.screencap()
-        self.log.info(f"tune-up: multiplicador en {self.mult_state(image) or '?'}")
+        state = self.mult_state_retry(image)
+        self.log.info(f"tune-up: multiplicador en {state or '?'}")
         return image
 
+    def tuneup_targets(self, key: str):
+        """Qué sub-pestañas comprar. [] = la pantalla tal cual, None = saltar."""
+        entries = TUNEUP_SUBTABS.get(key)
+        if not entries:
+            return []  # Mining: no hay nada que elegir
+        if key not in self.tuneup_items:
+            return entries  # sin configuracion, se compra todo
+        chosen = self.tuneup_items.get(key) or []
+        picked = [entry for entry in entries if entry[0] in chosen]
+        return picked or None
+
+    def buy_current(self, image, tries: int = 16, pause: float | None = None) -> int:
+        """Compra lo que se pueda en la pantalla actual del tune-up."""
+        bought = 0
+        pause = pause or max(1.0, self.poll * 0.6)
+        if self.mult_state_retry(image) != "max":
+            image = self.set_max_multiplier(image)
+        for _ in range(tries):
+            buttons = self.purchase_buttons(image)
+            if not buttons:
+                break
+            self.adb.tap(*buttons[0])
+            bought += 1
+            time.sleep(pause)
+            image = self.adb.screencap()
+            if self.classify(image) == "confirm":
+                self.adb.tap(*self._point(image, POINT_CONFIRM))
+                time.sleep(pause)
+                image = self.adb.screencap()
+        return bought
+
     def shop_tuneup(self, image, tries: int = 16) -> int:
-        """Recorre las pestañas del tune-up y compra todo lo que se pueda."""
+        """Recorre las pestañas del tune-up y compra lo marcado en la ventana."""
         bought = 0
         pause = max(1.0, self.poll * 0.6)
         image = self.set_max_multiplier(image)
         for name, tab in TUNEUP_TABS:
-            self.log.info(f"tune-up: pestaña {name}")
+            key = name.lower().replace(" ", "_")
             self.adb.tap(*self._point(image, tab))
             time.sleep(pause)
             image = self.adb.screencap()
             if self.snap_tuneup:
-                image.save(self.log.dir / f"tuneup_{name.lower().replace(' ', '_')}.png")
-            if self.mult_state(image) != "max":
-                image = self.set_max_multiplier(image)
-            for _ in range(tries):
-                buttons = self.purchase_buttons(image)
-                if not buttons:
-                    break
-                self.adb.tap(*buttons[0])
-                bought += 1
+                image.save(self.log.dir / f"tuneup_{key}.png")
+            targets = self.tuneup_targets(key)
+            if targets is None:
+                self.log.info(f"tune-up: {name} sin items marcados, la salto")
+                continue
+            if not targets:
+                self.log.info(f"tune-up: pestaña {name}")
+                bought += self.buy_current(image, tries, pause)
+                continue
+            for label, point in targets:
+                self.log.info(f"tune-up: pestaña {name}, {label}")
+                self.adb.tap(*self._point(image, point))
                 time.sleep(pause)
                 image = self.adb.screencap()
-                if self.classify(image) == "confirm":
-                    self.adb.tap(*self._point(image, POINT_CONFIRM))
-                    time.sleep(pause)
-                    image = self.adb.screencap()
+                bought += self.buy_current(image, tries, pause)
         return bought
 
     def step(self, image, dry_run: bool = False) -> tuple[str, str]:
@@ -587,7 +655,12 @@ class AdbFlow:
                 if dry_run:
                     self.log.info(f"area en pantalla: {self.read_area(image)}")
                 else:
-                    self.log.info(f"area: {self.select_area(image)}")
+                    result = self.select_area(image)
+                    self.log.info(f"area: {result}")
+                    if result != f"area en {self.target_area}":
+                        # Sin el area pedida no se empieza: seria otra zona.
+                        image.save(self.log.dir / "area_fallo.png")
+                        return f"area: {result}"
         for step in range(1, max_steps + 1):
             image = self.adb.screencap()
             screen, text = self.step(image, dry_run=dry_run)

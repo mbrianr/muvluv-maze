@@ -22,7 +22,9 @@ There are two drivers:
 7. Formation: OK.
 8. Summary and defeat: Next.
 9. Tune-up: sets the multiplier to **MAX**, visits Daily, Type Gear, Mining and
-   Artifacts, buys all it can, then taps Done.
+   Artifacts, buys in the sub-tabs marked in the window (Skill Report I, Skill
+   Report II, Disk, Unit, Physical, EN, Agile), then taps Done. Mining has no
+   sub-tabs: it buys what the screen shows.
 10. Starts a new run.
 
 ## Install
