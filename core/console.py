@@ -8,7 +8,25 @@ fix_streams() los vuelve a enganchar al tubo que le pasa la ventana.
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
+
+
+def child_flags() -> dict:
+    """Parámetros para que un programa hijo no abra su ventana de cmd.
+
+    Sin esto, cada llamada a adb.exe desde el .exe (que no tiene consola)
+    abre una ventana de consola nueva.
+    """
+    if sys.platform != "win32":
+        return {}
+    startup = subprocess.STARTUPINFO()
+    startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    startup.wShowWindow = subprocess.SW_HIDE
+    return {
+        "startupinfo": startup,
+        "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    }
 
 
 def hide_own_console() -> None:

@@ -10,6 +10,11 @@ import tempfile
 import time
 from pathlib import Path
 
+from core.console import child_flags
+
+# Sin esto, cada llamada a adb.exe abre una ventana de cmd.
+NO_WINDOW = child_flags()
+
 DEFAULT_ADB = r"C:\Program Files\Netease\MuMuPlayer\nx_main\adb.exe"
 DEFAULT_SERIAL = "127.0.0.1:16384"
 DEFAULT_PACKAGE = "com.erolabs.kms.muvluvgg"
@@ -45,7 +50,7 @@ class Adb:
         if self.serial:
             command += ["-s", self.serial]
         command += list(args)
-        done = subprocess.run(command, capture_output=True)
+        done = subprocess.run(command, capture_output=True, **NO_WINDOW)
         if done.returncode != 0 and not binary:
             message = done.stderr.decode("utf-8", "replace").strip()
             raise AdbError(message or f"adb falló: {' '.join(args)}")
@@ -56,7 +61,7 @@ class Adb:
 
     def connect(self) -> str:
         out = subprocess.run(
-            [self.adb_path, "connect", self.serial], capture_output=True
+            [self.adb_path, "connect", self.serial], capture_output=True, **NO_WINDOW
         ).stdout.decode("utf-8", "replace").strip()
         return out
 
@@ -66,7 +71,7 @@ class Adb:
     # -- root ---------------------------------------------------------------
     def try_root(self) -> bool:
         """Primero adb root; si no hay suerte, usa el superusuario del emulador."""
-        subprocess.run([self.adb_path, "-s", self.serial, "root"], capture_output=True)
+        subprocess.run([self.adb_path, "-s", self.serial, "root"], capture_output=True, **NO_WINDOW)
         for _ in range(6):
             if self.is_root():
                 self.su_needed = False
@@ -92,6 +97,7 @@ class Adb:
             [self.adb_path, "-s", self.serial, "shell", f"su -c {shlex.quote(command)}"],
             capture_output=True,
             timeout=timeout,
+            **NO_WINDOW,
         )
         return (done.stdout + done.stderr).decode("utf-8", "replace").strip()
 
