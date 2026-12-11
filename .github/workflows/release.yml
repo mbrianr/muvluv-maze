@@ -35,8 +35,10 @@ jobs:
 
       - name: Build
         run: >
-          python -m PyInstaller --noconfirm --onefile --console --name MuvLuvAuto
-          --add-data "config.yaml;." --add-data "assets/templates;assets/templates" app.py
+          python -m PyInstaller --noconfirm --onefile --noconsole --name MuvLuvAuto
+          --icon "assets/maze.ico"
+          --add-data "config.yaml;." --add-data "assets/templates;assets/templates"
+          --add-data "assets/maze.ico;assets" app.py
 
       - name: Release
         uses: softprops/action-gh-release@v2

@@ -40,8 +40,9 @@ def main(argv=None) -> int:
 
     cfg = cfg_mod.load()
     folder = templates_dir(cfg)
-    snaps = folder / "_snaps"
-    snaps.mkdir(exist_ok=True)
+    # Fuera de assets/templates: si no, PyInstaller mete las capturas en el .exe.
+    snaps = ROOT / "_snaps" / "templates"
+    snaps.mkdir(parents=True, exist_ok=True)
 
     if args.list:
         for path in sorted(folder.glob("*.png")):

@@ -15,6 +15,13 @@ HOME = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__
 
 sys.path.insert(0, str(HERE))
 
+from core.console import fix_streams, hide_own_console  # noqa: E402
+
+# El .exe se compila sin consola: no hay ventana de cmd en ningún momento, y
+# el texto que antes iba a la consola sale por el tubo de la ventana.
+fix_streams()
+hide_own_console()
+
 from core import paths  # noqa: E402
 
 paths.set_home(HOME)

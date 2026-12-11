@@ -53,10 +53,13 @@ You can also run the built `.exe`:
 ```
 build_exe.bat
 dist\MuvLuvAuto.exe                 # opens the window
-dist\MuvLuvAuto.exe --driver adb    # runs the bot in the console
 ```
 
-The `.exe` writes `config.yaml`, `logs/` and `assets/templates/` next to itself.
+The `.exe` has no console window: it opens the window, and the bot output goes
+to the log inside it. Use the source (or `iniciar.bat`) when you want the
+command line. The `.exe` writes `config.yaml`, `logs/` and `assets/templates/`
+next to itself. The icon comes from `assets/maze.ico` (drawn by
+`tools/make_icon.py`).
 
 ## Config (`config.yaml`)
 
@@ -84,9 +87,9 @@ git push origin v0.2.0
 
 The tag also writes its number into the `.exe`. When the window starts, it asks
 GitHub for the newest release. If there is a newer one, a button opens the
-download page.
+download page. The window shows the number in the top right corner.
 
-`MuvLuvAuto.exe --version` prints the number.
+`python run.py --version` prints the number without the window.
 
 ## Known limits
 

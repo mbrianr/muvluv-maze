@@ -5,10 +5,12 @@ echo Instalando PyInstaller en el entorno del proyecto...
 if errorlevel 1 goto error
 
 echo Compilando MuvLuvAuto.exe ...
-".venv\Scripts\python.exe" -m PyInstaller --noconfirm --onefile --console ^
+".venv\Scripts\python.exe" -m PyInstaller --noconfirm --onefile --noconsole ^
   --name MuvLuvAuto ^
+  --icon "assets\maze.ico" ^
   --add-data "config.yaml;." ^
   --add-data "assets\templates;assets\templates" ^
+  --add-data "assets\maze.ico;assets" ^
   app.py
 if errorlevel 1 goto error
 
