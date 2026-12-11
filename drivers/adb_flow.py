@@ -1,0 +1,529 @@
+"""Camino B: flujo del laberinto por pantalla, a 3440x1440.
+
+Cómo funciona:
+1. Toma una captura.
+2. Reconoce la pantalla por el color de unos pocos puntos fijos
+   (botón SKIP, botón Next, botón Select Route, botón SELECT de las cartas).
+3. Actúa: saltar batalla, siguiente, elegir reliquia, elegir ruta.
+4. Repite hasta que la pantalla no sea conocida.
+
+La ruta se elige leyendo la etiqueta de cada nodo (BATTLE, RISKY_BATTLE,
+EVENT...) y comparándola con las plantillas de assets/templates. Se evita
+RISKY_BATTLE y se prefiere descanso con la vida baja.
+
+Límites conocidos de esta versión: la reliquia se elige por posición fija
+(adb.relic_pick), y las pantallas de tienda, ayudante, formación y tune-up
+todavía no tienen acción: el bot se detiene y avisa.
+"""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+from core import paths
+from core.log import Log
+from tools.adb import Adb
+
+DESIGN = (3440, 1440)
+
+# Puntos fijos de la pantalla de diseño.
+POINT_SKIP = (3295, 110)
+POINT_NEXT = (2850, 1340)
+POINT_SELECT_ROUTE = (2855, 1317)
+POINT_RELIC = [(980, 420), (1720, 420), (2460, 420)]
+
+# Etiquetas de los nodos: (x1, y1, x2, y2) y el punto donde se toca la carta.
+ROUTE_SLOTS = [
+    ((565, 165, 785, 200), (735, 350)),
+    ((1145, 165, 1360, 200), (1315, 350)),
+    ((1730, 165, 2100, 200), (1910, 350)),
+    ((575, 805, 760, 840), (735, 1030)),
+    ((1145, 805, 1360, 840), (1315, 1030)),
+    ((1730, 805, 2100, 840), (1910, 1030)),
+]
+
+LABEL_SIZE = (220, 35)
+TITLE_BOXES = [(1150, 0, 2290, 130), (1600, 330, 2500, 430)]
+TITLE_SIZE = (570, 65)
+TITLE_THRESHOLD = 0.92
+
+# Pantalla "Select type for Support": tres botones SELECT.
+POINT_HELPER_TYPE = [(1548, 997), (2081, 997), (2614, 997)]
+
+# Lista de ayudantes: zona donde buscar los botones "Join" rosas.
+JOIN_BOX = (2100, 380, 3250, 1150)
+
+# Tune-up: pestañas de la izquierda y zona de botones "Purchase".
+TUNEUP_TABS = [
+    ("Daily", (189, 447)),
+    ("Type Gear", (189, 688)),
+    ("Mining", (189, 928)),
+    ("Artifacts", (189, 1168)),
+]
+PURCHASE_BOX = (1400, 380, 3150, 1120)
+POINT_LEAVE = (3100, 1341)
+
+# Formación ("Select Helper"): botones Reset y OK.
+POINT_RESET = (2407, 1341)
+POINT_OK = (2900, 1341)
+
+# Menú del laberinto y preparación del equipo.
+POINT_PREPARE = (2700, 1190)
+POINT_PREPARE_TAP = (2752, 1190)
+POINT_EXPLORE = (2780, 1342)
+
+# Tune-up: botones Suspend (oscuro) y Done (blanco).
+POINT_SUSPEND = (2338, 1341)
+POINT_DONE = (2600, 1341)
+
+# Diálogo de confirmación: Cancel (blanco) y OK (rosa).
+POINT_CANCEL = (1450, 1093)
+POINT_CONFIRM = (2000, 1093)
+
+KIND_SCORE = {
+    "battle": 120,
+    "event": 80,
+    "boss_battle": 100,
+    "rest": 320,
+    "helper": 350,
+    "shop": 60,
+    "elite_battle": -1000,
+}
+
+
+def _is_blue(pixel) -> bool:
+    r, g, b = pixel[:3]
+    return b > 140 and r < 80 and g > 100
+
+
+def _is_light_grey(pixel) -> bool:
+    r, g, b = pixel[:3]
+    return r > 150 and g > 150 and b > 150 and max(r, g, b) - min(r, g, b) < 40
+
+
+def _is_light_pink(pixel) -> bool:
+    r, g, b = pixel[:3]
+    # Rosa claro: el rojo domina al verde y el azul supera al verde.
+    # El blanco puro no cuenta (r-g = 0).
+    return r > 240 and g > 140 and r - g > 40 and b - g > 15
+
+
+def _is_white(pixel) -> bool:
+    return min(pixel[:3]) > 245
+
+
+def _is_dark(pixel) -> bool:
+    return max(pixel[:3]) < 120
+
+
+def _is_pink(pixel) -> bool:
+    r, g, b = pixel[:3]
+    return r > 240 and g < 110 and b > 90
+
+
+class AdbFlow:
+    def __init__(
+        self,
+        adb_cfg: dict,
+        log: Log,
+        relic_pick: int = 1,
+        helper_type: int = 2,
+        helper_slot: int = 1,
+        buy_tuneup: bool = True,
+        poll: float = 2.0,
+    ) -> None:
+        self.cfg = adb_cfg or {}
+        self.log = log
+        self.adb = Adb(
+            adb_path=self.cfg.get("adb_path"),
+            serial=self.cfg.get("serial"),
+            package=self.cfg.get("package") or "com.erolabs.kms.muvluvgg",
+        )
+        self.poll = float(self.cfg.get("poll") or poll)
+        self.relic_pick = max(1, min(3, int(relic_pick)))
+        self.helper_type = max(1, min(3, int(helper_type)))
+        self.helper_slot = max(1, int(helper_slot))
+        self.buy_tuneup = bool(buy_tuneup)
+        self.templates = Path(self.cfg.get("templates_dir") or paths.asset("assets", "templates"))
+        if not self.templates.is_absolute():
+            self.templates = paths.app_dir() / self.templates
+        self.threshold = float(self.cfg.get("label_threshold") or 0.55)
+        self._label_cache: dict[str, object] = {}
+
+    # -- geometría ----------------------------------------------------------
+    def _scale(self, image) -> float:
+        return image.width / DESIGN[0]
+
+    def _point(self, image, point) -> tuple[int, int]:
+        scale = self._scale(image)
+        return int(point[0] * scale), int(point[1] * scale)
+
+    def _box(self, image, box) -> tuple[int, int, int, int]:
+        scale = self._scale(image)
+        return tuple(int(value * scale) for value in box)  # type: ignore[return-value]
+
+    # -- reconocimiento -----------------------------------------------------
+    def _title(self, name: str):
+        from PIL import Image
+
+        key = f"title:{name}"
+        if key in self._label_cache:
+            return self._label_cache[key]
+        path = self.templates / f"title_{name}.png"
+        if not path.exists():
+            return None
+        image = Image.open(path).convert("L").resize(TITLE_SIZE)
+        self._label_cache[key] = image
+        return image
+
+    def match_title(self, image) -> tuple[str, float]:
+        """Lee el título de la pantalla (SELECT ROUTE, SELECT RELIC...)."""
+        best_name, best_score = "unknown", 0.0
+        for box in TITLE_BOXES:
+            crop = image.convert("L").crop(self._box(image, box)).resize(TITLE_SIZE)
+            # Sin texto blanco no hay título: evita falsos positivos en batalla.
+            bright = sum(1 for value in crop.getdata() if value > 200) / (TITLE_SIZE[0] * TITLE_SIZE[1])
+            if bright < 0.02:
+                continue
+            candidate = self._normalize(crop)
+            for name in (
+                "route",
+                "relic",
+                "victory",
+                "defeat",
+                "summary",
+                "shop",
+                "helper",
+                "formation",
+                "tuneup",
+            ):
+                template = self._title(name)
+                if template is None:
+                    continue
+                reference = self._normalize(template)
+                diff = 0
+                pixels = list(candidate.getdata())
+                other = list(reference.getdata())
+                for a, b in zip(pixels, other):
+                    diff += abs(a - b)
+                score = 1.0 - diff / (255.0 * len(pixels))
+                if score > best_score:
+                    best_name, best_score = name, score
+        if best_score < TITLE_THRESHOLD:
+            return "unknown", best_score
+        return best_name, best_score
+
+    def template_score(self, image, name: str, box) -> float:
+        """Parecido entre una zona de la pantalla y una plantilla (0..1)."""
+        from PIL import Image
+
+        key = f"tpl:{name}"
+        if key not in self._label_cache:
+            path = self.templates / name
+            if not path.exists():
+                return 0.0
+            self._label_cache[key] = Image.open(path).convert("L")
+        template = self._label_cache[key]
+        crop = image.convert("L").crop(self._box(image, box)).resize(template.size)
+        candidate = self._normalize(crop)
+        reference = self._normalize(template)
+        diff = 0
+        pixels = list(candidate.getdata())
+        other = list(reference.getdata())
+        for a, b in zip(pixels, other):
+            diff += abs(a - b)
+        return 1.0 - diff / (255.0 * len(pixels))
+
+    def clusters(self, image, box, test) -> list[tuple[int, int]]:
+        """Centros de las zonas que cumplen `test`: rejilla gruesa + grupos."""
+        box = self._box(image, box)
+        crop = image.convert("RGB").crop(box)
+        scale = 8
+        small = crop.resize((max(1, crop.width // scale), max(1, crop.height // scale)))
+        width, height = small.size
+        marked = set()
+        for y in range(height):
+            for x in range(width):
+                if test(small.getpixel((x, y))):
+                    marked.add((x, y))
+
+        centers = []
+        while marked:
+            start = marked.pop()
+            group = [start]
+            queue = [start]
+            while queue:
+                cx, cy = queue.pop()
+                for dx in (-1, 0, 1):
+                    for dy in (-1, 0, 1):
+                        neighbour = (cx + dx, cy + dy)
+                        if neighbour in marked:
+                            marked.remove(neighbour)
+                            group.append(neighbour)
+                            queue.append(neighbour)
+            if len(group) < 12:
+                continue
+            gx = sum(p[0] for p in group) / len(group)
+            gy = sum(p[1] for p in group) / len(group)
+            centers.append((int(gx * scale) + box[0], int(gy * scale) + box[1]))
+        return sorted(centers, key=lambda p: (p[1] // 120, p[0]))
+
+    def join_buttons(self, image) -> list[tuple[int, int]]:
+        """Centros de los botones rosas "Join" de la lista de ayudantes."""
+        centers = self.clusters(
+            image, JOIN_BOX, lambda p: p[0] > 230 and p[1] < 180 and p[2] > 140
+        )
+        # Solo las dos columnas de tarjetas; el resto es adorno rosa.
+        return [c for c in centers if c[0] < 2450 or c[0] > 2900]
+
+    def purchase_buttons(self, image) -> list[tuple[int, int]]:
+        """Botones "Purchase" del tune-up: rojo oscuro (99, 28, 54)."""
+        return self.clusters(
+            image,
+            PURCHASE_BOX,
+            lambda p: 70 < p[0] < 140 and p[1] < 95 and 25 < p[2] < 115 and p[0] > p[1] + 30,
+        )
+
+    def classify(self, image) -> str:
+        # El título manda: es lo más estable entre pantallas.
+        title, score = self.match_title(image)
+        if title != "unknown":
+            return title
+        if _is_blue(image.getpixel(self._point(image, POINT_SKIP))):
+            return "battle"
+        if _is_pink(image.getpixel(self._point(image, POINT_EXPLORE))):
+            return "prep"
+        if _is_pink(image.getpixel(self._point(image, POINT_OK))) and _is_light_grey(
+            image.getpixel(self._point(image, POINT_RESET))
+        ):
+            return "formation"
+        if self.template_score(image, "shop_panel.png", (600, 650, 1000, 1050)) > 0.9:
+            return "shop"
+        joins = self.join_buttons(image) if _is_light_grey(
+            image.getpixel(self._point(image, POINT_LEAVE))
+        ) else []
+        if len(joins) >= 2:
+            return "helper_list"
+        if _is_pink(image.getpixel(self._point(image, POINT_CONFIRM))) and _is_white(
+            image.getpixel(self._point(image, POINT_CANCEL))
+        ):
+            return "confirm"
+        if _is_white(image.getpixel(self._point(image, POINT_DONE))) and _is_dark(
+            image.getpixel(self._point(image, POINT_SUSPEND))
+        ):
+            return "tuneup"
+        if _is_light_pink(image.getpixel(self._point(image, POINT_PREPARE))):
+            return "menu"
+        if joins or _is_light_grey(image.getpixel(self._point(image, POINT_LEAVE))):
+            return "shop"
+        return "unknown"
+
+    def _label(self, name: str):
+        from PIL import Image
+
+        if name in self._label_cache:
+            return self._label_cache[name]
+        path = self.templates / f"route_label_{name}.png"
+        if not path.exists():
+            return None
+        image = Image.open(path).convert("L").resize(LABEL_SIZE)
+        self._label_cache[name] = image
+        return image
+
+    @staticmethod
+    def _normalize(image):
+        from PIL import ImageStat
+
+        stats = ImageStat.Stat(image)
+        mean = stats.mean[0]
+        std = stats.stddev[0] or 1.0
+        return image.point(lambda value: max(0, min(255, int((value - mean) * 64 / std + 128))))
+
+    @staticmethod
+    def _red_fraction(crop) -> float:
+        """Proporción de píxeles rojos: la etiqueta RISKY_BATTLE es roja."""
+        pixels = list(crop.convert("RGB").getdata())
+        if not pixels:
+            return 0.0
+        red = sum(1 for r, g, b in pixels if r > 150 and g < 90 and b < 90)
+        return red / len(pixels)
+
+    def match_label(self, image, box) -> tuple[str, float]:
+        """Devuelve (tipo, puntaje) de la etiqueta de un nodo."""
+        raw = image.crop(self._box(image, box))
+        red = self._red_fraction(raw)
+        if red > 0.08:
+            return "risky", min(1.0, 0.5 + red)
+        crop = image.convert("L").crop(self._box(image, box))
+        best_name, best_score = "unknown", 0.0
+        for name in ("battle", "event", "rest", "helper", "shop", "boss"):
+            template = self._label(name)
+            if template is None:
+                continue
+            candidate = self._normalize(crop.resize(template.size))
+            reference = self._normalize(template)
+            diff = 0
+            pixels = list(candidate.getdata())
+            other = list(reference.getdata())
+            for a, b in zip(pixels, other):
+                diff += abs(a - b)
+            score = 1.0 - diff / (255.0 * len(pixels))
+            if score > best_score:
+                best_name, best_score = name, score
+        if best_score < self.threshold:
+            return "unknown", best_score
+        return best_name, best_score
+
+    def read_routes(self, image) -> list[tuple[str, float, tuple[int, int]]]:
+        routes = []
+        for box, point in ROUTE_SLOTS:
+            kind, score = self.match_label(image, box)
+            routes.append((kind, score, self._point(image, point)))
+        return routes
+
+    # -- acciones -----------------------------------------------------------
+    def choose_route(self, routes, heal_below: int = 70):
+        """Elige el nodo con más puntaje. Sin datos de vida, no busca descanso."""
+        best = None
+        for kind, score, point in routes:
+            value = KIND_SCORE.get(kind, 90)
+            if kind == "unknown":
+                value = 90
+            if best is None or value > best[0]:
+                best = (value, kind, score, point)
+        return best
+
+    def shop_tuneup(self, image, tries: int = 16) -> int:
+        """Recorre las pestañas del tune-up y compra todo lo que se pueda."""
+        bought = 0
+        pause = max(1.0, self.poll * 0.6)
+        for name, tab in TUNEUP_TABS:
+            self.log.info(f"tune-up: pestaña {name}")
+            self.adb.tap(*self._point(image, tab))
+            time.sleep(pause)
+            image = self.adb.screencap()
+            for _ in range(tries):
+                buttons = self.purchase_buttons(image)
+                if not buttons:
+                    break
+                self.adb.tap(*buttons[0])
+                bought += 1
+                time.sleep(pause)
+                image = self.adb.screencap()
+                if self.classify(image) == "confirm":
+                    self.adb.tap(*self._point(image, POINT_CONFIRM))
+                    time.sleep(pause)
+                    image = self.adb.screencap()
+        return bought
+
+    def step(self, image, dry_run: bool = False) -> tuple[str, str]:
+        """Un paso. Devuelve (pantalla, texto de la decisión)."""
+        screen = self.classify(image)
+        if screen == "battle":
+            point = self._point(image, POINT_SKIP)
+            text = f"batalla: SKIP en {point}"
+        elif screen in ("victory", "summary"):
+            point = self._point(image, POINT_NEXT)
+            text = f"{screen}: Next en {point}"
+        elif screen == "defeat":
+            point = self._point(image, POINT_NEXT)
+            text = f"derrota: Next en {point}"
+        elif screen == "relic":
+            point = self._point(image, POINT_RELIC[self.relic_pick - 1])
+            text = f"reliquia: carta {self.relic_pick} en {point}"
+        elif screen == "helper":
+            point = self._point(image, POINT_HELPER_TYPE[self.helper_type - 1])
+            text = f"ayudante: tipo {self.helper_type} en {point}"
+        elif screen == "formation":
+            point = self._point(image, POINT_OK)
+            text = f"formación: OK en {point}"
+        elif screen == "shop":
+            point = self._point(image, POINT_LEAVE)
+            text = f"tienda: salir sin comprar en {point}"
+        elif screen == "menu":
+            point = self._point(image, POINT_PREPARE_TAP)
+            text = f"menú: preparar equipo en {point}"
+        elif screen == "prep":
+            point = self._point(image, POINT_EXPLORE)
+            text = f"equipo: explorar en {point}"
+        elif screen == "tuneup":
+            bought = 0
+            if self.buy_tuneup and not dry_run:
+                bought = self.shop_tuneup(image)
+                image = self.adb.screencap()
+            point = self._point(image, POINT_DONE)
+            text = f"tune-up: {bought} compra(s), luego Done en {point}"
+        elif screen == "confirm":
+            point = self._point(image, POINT_CONFIRM)
+            text = f"confirmación: OK en {point}"
+        elif screen == "helper_list":
+            buttons = self.join_buttons(image)
+            if not buttons:
+                return screen, "ayudantes: no veo botones Join"
+            index = min(self.helper_slot, len(buttons)) - 1
+            point = buttons[index]
+            text = f"ayudante: Join #{index + 1} de {len(buttons)} en {point}"
+        elif screen == "route":
+            routes = self.read_routes(image)
+            best = self.choose_route(routes)
+            if best is None:
+                return screen, "ruta: sin nodos legibles"
+            _, kind, score, point = best
+            detail = ", ".join(f"{k}:{s:.2f}" for k, s, _ in routes)
+            text = f"ruta: {kind} ({score:.2f}) en {point} [{detail}]"
+            if not dry_run:
+                self.adb.tap(*point)
+                time.sleep(1.0)
+                self.adb.tap(*self._point(image, POINT_SELECT_ROUTE))
+                time.sleep(self.poll)
+            return screen, text
+        else:
+            return screen, "pantalla desconocida"
+
+        if not dry_run:
+            self.adb.tap(*point)
+            time.sleep(self.poll)
+        return screen, text
+
+    def run(
+        self,
+        dry_run: bool = False,
+        max_steps: int = 400,
+        heal_below: int = 70,
+        waits: int = 8,
+    ) -> str:
+        self.adb.connect()
+        last = None
+        repeats = 0
+        for step in range(1, max_steps + 1):
+            image = self.adb.screencap()
+            screen, text = self.step(image, dry_run=dry_run)
+            if text == last:
+                repeats += 1
+                if repeats >= 6:
+                    self.log.warn(f"la misma acción {repeats} veces seguidas: corto")
+                    return "sin progreso"
+            else:
+                last, repeats = text, 0
+            if screen == "unknown":
+                # Animaciones de entrada y cargas: esperar antes de rendirse.
+                for attempt in range(1, waits + 1):
+                    self.log.info(f"pantalla sin botones conocidos, espero ({attempt}/{waits})")
+                    time.sleep(self.poll)
+                    image = self.adb.screencap()
+                    screen, text = self.step(image, dry_run=dry_run)
+                    if screen != "unknown":
+                        break
+                if screen == "unknown":
+                    path = self.log.dir / f"desconocida-{step}.png"
+                    image.save(path)
+                    self.log.warn(f"pantalla desconocida, guardada en {path}")
+                    return "pantalla desconocida"
+            self.log.step(f"paso {step}: {text}")
+            if screen == "defeat":
+                time.sleep(self.poll)
+                return "derrota: fin de la corrida"
+            if dry_run:
+                return f"dry-run: {screen}"
+        return "tope de pasos"

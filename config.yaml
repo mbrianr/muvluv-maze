@@ -1,0 +1,45 @@
+# Valores por defecto de muvluv-auto.
+# config.local.yaml (ignorado por git) sobreescribe lo que pongas aquí.
+
+run:
+  driver: api          # api = camino A (API del juego) | adb = camino B (pantalla)
+  area: 10             # zona del laberinto que quieres farmear
+  runs: 1              # cuántas corridas seguidas
+  heal_below: 70       # si la vida de una unidad baja de este %, busca descanso o Life Core
+  stop_at_tuneup: false  # true = parar en la pantalla de tune-up sin comprar
+  max_commands: 120    # tope de comandos por corrida (corte de seguridad)
+  dry_run: false       # true = solo imprime la decisión, no envía nada
+
+api:
+  base_url: https://www.liminalprotocol.com
+  timeout: 25
+  party_id: null       # lo llena tools/grab_token.py o lo pones a mano
+  user_agent: MuvLuvAuto/0.1
+  headers: {}          # cabeceras extra si el servidor las pide (por ejemplo Cookie)
+  delay_min: 0.85      # segundos de espera entre pasos
+  delay_max: 1.4
+
+tuneup:
+  # El orden de compra ya viene del juego: primero los diarios, luego
+  # gear -> mining -> artifacts. Aquí solo se documenta.
+  order: [gear, mining, artifacts]
+
+relics:
+  avoid_risky_only: true   # penaliza reliquias que solo sirven en Risky Battle
+
+adb:
+  adb_path: C:\Program Files\Netease\MuMuPlayer\nx_main\adb.exe
+  serial: 127.0.0.1:16384
+  package: com.erolabs.kms.muvluvgg
+  templates_dir: assets/templates
+  threshold: 0.86      # 0..1, parecido mínimo para aceptar una plantilla
+  label_threshold: 0.55  # 0..1, parecido mínimo para leer la etiqueta de un nodo
+  relic_pick: 1        # 1..3, qué carta de reliquia elegir (aún sin lectura de texto)
+  helper_type: 2       # 1..3, tipo de ayudante: 1 físico, 2 EN, 3 ágil
+  tuneup_buy: true     # true = gasta el oro en el tune-up final (Daily, Gear, Mining, Artifacts)
+  poll: 2.0            # segundos entre capturas
+  # Acciones del camino B. Se llenan después de capturar plantillas con
+  # tools/grab_templates.py. Ejemplo:
+  # actions:
+  #   - {name: maze_enter, template: maze_enter.png, region: [0.0, 0.0, 1.0, 1.0], priority: 90}
+  actions: []

@@ -1,0 +1,7 @@
+msgpack>=1.0.7
+PyYAML>=6.0
+rich>=13.7
+Pillow>=10.2
+
+# Solo desarrollo (pruebas de estrategia)
+# pytest>=8
