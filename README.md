@@ -39,6 +39,7 @@ There are two drivers:
 ## Run
 
 ```
+ui.bat                              # window: area, relic, helper, tune-up items
 iniciar.bat --driver adb            # bot through the screen
 iniciar.bat --driver adb --dry-run  # only prints the screen it sees
 token.bat                           # reads the app token (needs root)
@@ -49,7 +50,8 @@ You can also run the built `.exe`:
 
 ```
 build_exe.bat
-dist\MuvLuvAuto.exe --driver adb
+dist\MuvLuvAuto.exe                 # opens the window
+dist\MuvLuvAuto.exe --driver adb    # runs the bot in the console
 ```
 
 The `.exe` writes `config.yaml`, `logs/` and `assets/templates/` next to itself.
@@ -62,11 +64,16 @@ The `.exe` writes `config.yaml`, `logs/` and `assets/templates/` next to itself.
 | `adb.helper_type` | 1..3: helper type (1 physical, 2 EN, 3 agile) |
 | `adb.helper_slot` | 1..6: which Join button to tap |
 | `adb.tuneup_buy` | `true` spends the ore in the final tune-up with MAX |
+| `adb.snap_tuneup` | `true` saves one screenshot of each tune-up tab in `logs/` |
+| `adb.target_area` | `0` leaves the start area alone; `N` presses the arrows until `N` |
+| `tuneup.items` | items marked in the window, per tab |
 | `adb.poll` | seconds between screenshots |
 | `run.max_commands` | step limit per session |
 
 ## Known limits
 
+- The start area is read with digit templates (`digit_0..9.png`). If you
+  change the emulator resolution, cut them again with `tools/cut_digits.py`.
 - It does not read team HP, so it never rests and never buys Life Core.
 - Relic and helper are chosen by position, not by their text.
 - Templates are for 3440x1440. If you change the emulator resolution, cut them

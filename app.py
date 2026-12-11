@@ -34,6 +34,11 @@ import run  # noqa: E402
 
 if __name__ == "__main__":
     try:
+        if len(sys.argv) < 2 or sys.argv[1] in ("--ui", "-ui"):
+            # Sin argumentos se abre la ventana; con argumentos, el CLI de run.py.
+            import ui
+
+            raise SystemExit(ui.main())
         raise SystemExit(run.main())
     except SystemExit:
         raise

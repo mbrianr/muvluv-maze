@@ -26,6 +26,7 @@ from PIL import Image, ImageChops
 from core import paths
 from core.log import Log
 from tools.adb import Adb
+from tools.digits import AreaReader
 
 DESIGN = (3440, 1440)
 
@@ -73,6 +74,10 @@ POINT_LEAVE = (3100, 1341)
 # Formación ("Select Helper"): botones Reset y OK.
 POINT_RESET = (2407, 1341)
 POINT_OK = (2900, 1341)
+
+# Menú del laberinto: flechas del Start Area (bajan y suben de uno en uno).
+POINT_AREA_DOWN = (1760, 510)
+POINT_AREA_UP = (2953, 512)
 
 # Menú del laberinto y preparación del equipo.
 POINT_PREPARE = (2700, 1190)
@@ -138,6 +143,7 @@ class AdbFlow:
         helper_slot: int = 1,
         buy_tuneup: bool = True,
         poll: float = 2.0,
+        target_area: int = 0,
     ) -> None:
         self.cfg = adb_cfg or {}
         self.log = log
@@ -151,11 +157,14 @@ class AdbFlow:
         self.helper_type = max(1, min(3, int(helper_type)))
         self.helper_slot = max(1, int(helper_slot))
         self.buy_tuneup = bool(buy_tuneup)
+        self.target_area = max(0, int(target_area or 0))
+        self.snap_tuneup = bool(self.cfg.get("snap_tuneup", True))
         self.templates = Path(self.cfg.get("templates_dir") or paths.asset("assets", "templates"))
         if not self.templates.is_absolute():
             self.templates = paths.app_dir() / self.templates
         self.threshold = float(self.cfg.get("label_threshold") or 0.55)
         self._label_cache: dict[str, object] = {}
+        self.area_reader = AreaReader(self.templates)
 
     # -- geometría ----------------------------------------------------------
     def _scale(self, image) -> float:
@@ -417,6 +426,38 @@ class AdbFlow:
                 best, best_diff = name, diff
         return best if best_diff < 20 else None
 
+    def read_area(self, image) -> int | None:
+        """Número de Start Area que muestra el menú del laberinto."""
+        return self.area_reader.read(image)
+
+    def select_area(self, image, target: int | None = None, tries: int = 40) -> str:
+        """Pulsa las flechas del menú hasta que el Start Area sea el pedido."""
+        target = int(target or self.target_area or 0)
+        if target <= 0:
+            return "sin area objetivo"
+        current = self.read_area(image)
+        if current is None:
+            return "no pude leer el area"
+        for _ in range(tries):
+            if current == target:
+                return f"area en {target}"
+            point = POINT_AREA_UP if target > current else POINT_AREA_DOWN
+            self.adb.tap(*self._point(image, point))
+            time.sleep(max(0.7, self.poll * 0.5))
+            image = self.adb.screencap()
+            value = None
+            for _ in range(3):
+                # La cifra se dibuja con una animación: reintentar la lectura.
+                value = self.read_area(image)
+                if value is not None:
+                    break
+                time.sleep(0.4)
+                image = self.adb.screencap()
+            if value is None or value == current:
+                return f"el area no cambia, se queda en {current}"
+            current = value
+        return f"area en {current}, queria {target}"
+
     def set_max_multiplier(self, image):
         """Deja el multiplicador del tune-up en MAX y devuelve la captura."""
         pause = max(0.8, self.poll * 0.5)
@@ -439,6 +480,8 @@ class AdbFlow:
             self.adb.tap(*self._point(image, tab))
             time.sleep(pause)
             image = self.adb.screencap()
+            if self.snap_tuneup:
+                image.save(self.log.dir / f"tuneup_{name.lower().replace(' ', '_')}.png")
             if self.mult_state(image) != "max":
                 image = self.set_max_multiplier(image)
             for _ in range(tries):
@@ -530,10 +573,21 @@ class AdbFlow:
         max_steps: int = 400,
         heal_below: int = 70,
         waits: int = 8,
+        area: int = 0,
     ) -> str:
         self.adb.connect()
+        if area:
+            self.target_area = int(area)
         last = None
         repeats = 0
+        if self.target_area:
+            # Solo se toca el area si estamos en el menu del laberinto.
+            image = self.adb.screencap()
+            if self.classify(image) == "menu":
+                if dry_run:
+                    self.log.info(f"area en pantalla: {self.read_area(image)}")
+                else:
+                    self.log.info(f"area: {self.select_area(image)}")
         for step in range(1, max_steps + 1):
             image = self.adb.screencap()
             screen, text = self.step(image, dry_run=dry_run)

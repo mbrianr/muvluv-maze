@@ -66,6 +66,7 @@ def main(argv=None) -> int:
             relic_pick=int(cfg_mod.get(cfg, "adb.relic_pick", 1)),
             helper_type=int(cfg_mod.get(cfg, "adb.helper_type", 2)),
             buy_tuneup=bool(cfg_mod.get(cfg, "adb.tuneup_buy", True)),
+            target_area=int(cfg_mod.get(cfg, "adb.target_area", 0) or 0),
         )
         log.info(f"conductor: adb {flow.adb.serial} ({flow.adb.package})")
         if args.driver_info:
@@ -73,7 +74,12 @@ def main(argv=None) -> int:
             log.info(flow.adb.devices())
             return 0
         try:
-            reason = flow.run(dry_run=dry_run, max_steps=max_commands, heal_below=heal_below)
+            reason = flow.run(
+                dry_run=dry_run,
+                max_steps=max_commands,
+                heal_below=heal_below,
+                area=int(cfg_mod.get(cfg, "adb.target_area", 0) or 0),
+            )
         except KeyboardInterrupt:
             log.warn("parado por el usuario")
             return 130

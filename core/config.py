@@ -7,6 +7,11 @@ from pathlib import Path
 from . import paths
 
 
+def merge(base: dict, extra: dict) -> dict:
+    """Copia de base con extra encima (los diccionarios se juntan)."""
+    return _merge(base, extra)
+
+
 def _merge(base: dict, extra: dict) -> dict:
     out = dict(base)
     for key, value in extra.items():
