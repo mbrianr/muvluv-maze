@@ -11,15 +11,17 @@ La ruta se elige leyendo la etiqueta de cada nodo (BATTLE, RISKY_BATTLE,
 EVENT...) y comparándola con las plantillas de assets/templates. Se evita
 RISKY_BATTLE y se prefiere descanso con la vida baja.
 
-Límites conocidos de esta versión: la reliquia se elige por posición fija
-(adb.relic_pick), y las pantallas de tienda, ayudante, formación y tune-up
-todavía no tienen acción: el bot se detiene y avisa.
+En el tune-up final pone el multiplicador en MAX y compra en las cuatro
+pestañas. La reliquia y el ayudante se eligen por posición fija
+(adb.relic_pick, adb.helper_slot), no por su texto.
 """
 
 from __future__ import annotations
 
 import time
 from pathlib import Path
+
+from PIL import Image, ImageChops
 
 from core import paths
 from core.log import Log
@@ -62,6 +64,10 @@ TUNEUP_TABS = [
     ("Artifacts", (189, 1168)),
 ]
 PURCHASE_BOX = (1400, 380, 3150, 1120)
+
+# Tune-up: la caja gris del multiplicador (x1, x10, MAX). Al pulsarla cambia.
+POINT_MULT = (2807, 257)
+MULT_BOX = (2730, 240, 2880, 285)
 POINT_LEAVE = (3100, 1341)
 
 # Formación ("Select Helper"): botones Reset y OK.
@@ -394,15 +400,47 @@ class AdbFlow:
                 best = (value, kind, score, point)
         return best
 
+    def mult_state(self, image) -> str | None:
+        """Estado del multiplicador del tune-up: "1", "10", "max" o None."""
+        box = self._box(image, MULT_BOX)
+        crop = image.convert("L").crop(box).resize((150, 45))
+        best, best_diff = None, 1e9
+        for name in ("max", "10", "1"):
+            path = self.templates / f"mult_{name}.png"
+            if not path.exists():
+                continue
+            tpl = Image.open(path).convert("L")
+            if tpl.size != (150, 45):
+                tpl = tpl.resize((150, 45))
+            diff = sum(ImageChops.difference(crop, tpl).getdata()) / (150 * 45)
+            if diff < best_diff:
+                best, best_diff = name, diff
+        return best if best_diff < 20 else None
+
+    def set_max_multiplier(self, image):
+        """Deja el multiplicador del tune-up en MAX y devuelve la captura."""
+        pause = max(0.8, self.poll * 0.5)
+        for _ in range(4):
+            if self.mult_state(image) == "max":
+                break
+            self.adb.tap(*self._point(image, POINT_MULT))
+            time.sleep(pause)
+            image = self.adb.screencap()
+        self.log.info(f"tune-up: multiplicador en {self.mult_state(image) or '?'}")
+        return image
+
     def shop_tuneup(self, image, tries: int = 16) -> int:
         """Recorre las pestañas del tune-up y compra todo lo que se pueda."""
         bought = 0
         pause = max(1.0, self.poll * 0.6)
+        image = self.set_max_multiplier(image)
         for name, tab in TUNEUP_TABS:
             self.log.info(f"tune-up: pestaña {name}")
             self.adb.tap(*self._point(image, tab))
             time.sleep(pause)
             image = self.adb.screencap()
+            if self.mult_state(image) != "max":
+                image = self.set_max_multiplier(image)
             for _ in range(tries):
                 buttons = self.purchase_buttons(image)
                 if not buttons:

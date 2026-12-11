@@ -21,8 +21,8 @@ Hay dos caminos:
    `adb.helper_slot`.
 7. Formación: OK.
 8. Resumen y derrota: Next.
-9. Tune-up: recorre Daily, Type Gear, Mining y Artifacts y compra todo lo que
-   pueda; después Done.
+9. Tune-up: pone el multiplicador en **MAX**, recorre Daily, Type Gear, Mining
+   y Artifacts y compra todo lo que pueda; después Done.
 10. Vuelve a empezar.
 
 ## Instalación
@@ -61,7 +61,7 @@ El `.exe` crea `config.yaml`, `logs/` y `assets/templates/` al lado de sí mismo
 | `adb.relic_pick` | 1..3: qué carta de reliquia elegir |
 | `adb.helper_type` | 1..3: tipo de ayudante (1 físico, 2 EN, 3 ágil) |
 | `adb.helper_slot` | 1..6: qué botón Join pulsar |
-| `adb.tuneup_buy` | `true` gasta el oro en el tune-up final |
+| `adb.tuneup_buy` | `true` gasta el oro en el tune-up final, con multiplicador MAX |
 | `adb.poll` | segundos entre capturas |
 | `run.max_commands` | tope de pasos por sesión |
 
