@@ -476,7 +476,7 @@ class AdbFlow:
             current = value
         return f"area en {current}, queria {target}"
 
-    def mult_state_retry(self, image=None, tries: int = 4) -> str | None:
+    def mult_state_retry(self, image=None, tries: int = 6) -> str | None:
         """Estado del multiplicador. Reintenta: la caja se anima al abrir."""
         for attempt in range(tries):
             if image is None:
@@ -485,25 +485,28 @@ class AdbFlow:
             if state is not None:
                 return state
             if attempt + 1 < tries:
-                time.sleep(0.5)
+                time.sleep(0.6)
                 image = None
         return None
 
     def set_max_multiplier(self, image):
-        """Deja el multiplicador del tune-up en MAX y devuelve la captura."""
+        """Deja el multiplicador en MAX. Si ya está, no lo toca."""
         pause = max(0.8, self.poll * 0.5)
-        for _ in range(4):
-            state = self.mult_state_retry(image)
-            if state == "max":
-                break
+        state = self.mult_state_retry(image)
+        if state == "max":
+            self.log.info("tune-up: multiplicador ya en max")
+            return image
+        for _ in range(3):
             if state is None:
                 # Sin lectura no se pulsa a ciegas: el ciclo vuelve a x1.
                 self.log.warn("tune-up: no veo el multiplicador, no lo toco")
-                break
+                return image
             self.adb.tap(*self._point(image, POINT_MULT))
             time.sleep(pause)
             image = self.adb.screencap()
-        state = self.mult_state_retry(image)
+            state = self.mult_state_retry(image)
+            if state == "max":
+                break
         self.log.info(f"tune-up: multiplicador en {state or '?'}")
         return image
 
