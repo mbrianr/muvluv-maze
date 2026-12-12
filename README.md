@@ -73,7 +73,7 @@ next to itself. The icon comes from `assets/maze.ico`, which
 | `adb.target_area` | `0` leaves the start area alone; `N` presses the arrows until `N` |
 | `tuneup.items` | items marked in the window, per tab |
 | `adb.poll` | seconds between screenshots |
-| `run.max_commands` | step limit per session |
+| `run.max_commands` | step limit per session, api driver only (the screen driver runs until you stop it) |
 
 ## Releases and updates
 

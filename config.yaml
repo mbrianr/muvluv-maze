@@ -7,7 +7,7 @@ run:
   runs: 1              # cuántas corridas seguidas
   heal_below: 70       # si la vida de una unidad baja de este %, busca descanso o Life Core
   stop_at_tuneup: false  # true = parar en la pantalla de tune-up sin comprar
-  max_commands: 120    # tope de comandos por corrida (corte de seguridad)
+  max_commands: 120    # limite del driver api; el driver adb no tiene tope
   dry_run: false       # true = solo imprime la decisión, no envía nada
 
 api:

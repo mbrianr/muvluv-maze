@@ -12,6 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from PIL import Image, ImageDraw  # noqa: E402
+
 from core.log import Log  # noqa: E402
 from drivers import adb_flow  # noqa: E402
 
@@ -50,6 +52,51 @@ def test_limites_de_configuracion():
     assert flow.relic_pick == 3
     assert flow.helper_type == 1
     assert flow.helper_slot == 1
+
+
+def _tab_con_botones():
+    """Una pestaña con un objeto al máximo y otro que sí se puede comprar."""
+    image = Image.new("RGB", adb_flow.DESIGN, (255, 255, 255))
+    draw = ImageDraw.Draw(image)
+    # Botón naranja "LvMAX": el objeto ya está al máximo.
+    draw.rectangle((1470, 430, 1740, 560), fill=(255, 109, 24))
+    # Botón rosa "Max 249": el objeto se puede comprar.
+    draw.rectangle((1470, 650, 1740, 780), fill=(255, 45, 120))
+    return image
+
+
+def test_compra_ignora_el_max_y_ve_el_comprable():
+    flow = adb_flow.AdbFlow({}, Log())
+    buttons = flow.purchase_buttons(_tab_con_botones())
+    assert len(buttons) == 1, buttons
+    x, y = buttons[0]
+    assert 1470 <= x <= 1740 and 650 <= y <= 780, buttons
+
+
+def test_un_boton_muerto_no_corta_la_pestana():
+    image = _tab_con_botones()
+
+    class FakeAdb:
+        def __init__(self):
+            self.taps = []
+
+        def tap(self, x, y):
+            self.taps.append((x, y))
+
+        def screencap(self):
+            return image
+
+    flow = adb_flow.AdbFlow({}, Log())
+    flow.adb = FakeAdb()
+    flow.mult_state_retry = lambda shot: "max"
+    flow.classify = lambda shot: "tuneup"
+    # Dos botones y ninguno cambia la pantalla: los dos se prueban.
+    flow.purchase_buttons = lambda shot, skip=(): [
+        point for point in [(1600, 500), (1600, 700)] if point not in skip
+    ]
+    bought = flow.buy_current(image, tries=4, pause=0.01)
+    assert bought == 0, bought
+    assert sorted(flow.adb.taps) == [(1600, 500), (1600, 500), (1600, 700), (1600, 700)], flow.adb.taps
 
 
 def run_all() -> int:

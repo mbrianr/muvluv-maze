@@ -42,7 +42,7 @@ class Adb:
         for candidate in (DEFAULT_ADB, shutil.which("adb") or ""):
             if candidate and Path(candidate).exists():
                 return candidate
-        raise AdbError("no encuentro adb.exe: pon adb.adb_path en config.yaml")
+        raise AdbError("adb.exe not found: set adb.adb_path in config.yaml")
 
     # -- básico -------------------------------------------------------------
     def run(self, *args: str, binary: bool = False) -> bytes:
@@ -53,7 +53,7 @@ class Adb:
         done = subprocess.run(command, capture_output=True, **NO_WINDOW)
         if done.returncode != 0 and not binary:
             message = done.stderr.decode("utf-8", "replace").strip()
-            raise AdbError(message or f"adb falló: {' '.join(args)}")
+            raise AdbError(message or f"adb failed: {' '.join(args)}")
         return done.stdout if binary else done.stdout
 
     def shell(self, command: str) -> str:
@@ -111,7 +111,7 @@ class Adb:
             f"{remote}/ 2>/dev/null; chmod -R 777 {remote}; ls -ld {remote}"
         )
         if "No such file" in out or not out:
-            raise AdbError(f"no pude copiar los datos de la app: {out[:300]}")
+            raise AdbError(f"could not copy the app data: {out[:300]}")
         self.last_dump_output = out
         local = Path(local_dir)
         local.mkdir(parents=True, exist_ok=True)
@@ -151,7 +151,7 @@ class Adb:
                     Path(temp_name).unlink(missing_ok=True)
                 except OSError:
                     pass
-        raise AdbError(f"no pude capturar la pantalla: {last_error}")
+        raise AdbError(f"could not take the screenshot: {last_error}")
 
     def tap(self, x: int, y: int) -> None:
         self.run("shell", f"input tap {int(x)} {int(y)}")
@@ -166,7 +166,7 @@ class Adb:
                 width, _, height = token.partition("x")
                 if width.isdigit() and height.isdigit():
                     return int(width), int(height)
-        raise AdbError(f"no pude leer el tamaño de pantalla: {text!r}")
+        raise AdbError(f"could not read the screen size: {text!r}")
 
     # -- app ----------------------------------------------------------------
     def launch(self) -> None:

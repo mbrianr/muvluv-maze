@@ -127,6 +127,19 @@ def _is_blue(pixel) -> bool:
     return b > 140 and r < 80 and g > 100
 
 
+def _is_purchase(pixel) -> bool:
+    """Botón de compra del tune-up.
+
+    Rojo oscuro si queda la compra normal (99, 20, 57) y rosa si el objeto
+    ofrece subir al máximo de una vez ("Max 249"). El botón naranja "LvMAX"
+    es el del objeto ya al máximo: no se compra.
+    """
+    r, g, b = pixel[:3]
+    if 70 < r < 140 and g < 95 and 25 < b < 115 and r > g + 30:
+        return True
+    return r > 200 and g < 130 and 100 < b < 215 and r > b + 50
+
+
 def _is_light_grey(pixel) -> bool:
     r, g, b = pixel[:3]
     return r > 150 and g > 150 and b > 150 and max(r, g, b) - min(r, g, b) < 40
@@ -313,19 +326,19 @@ class AdbFlow:
         # Solo las dos columnas de tarjetas; el resto es adorno rosa.
         return [c for c in centers if c[0] < 2450 or c[0] > 2900]
 
-    def purchase_buttons(self, image) -> list[tuple[int, int]]:
-        """Botones "Purchase" del tune-up: rojo oscuro (99, 28, 54).
+    def purchase_buttons(self, image, skip=()) -> list[tuple[int, int]]:
+        """Botones de compra del tune-up: rojo oscuro o rosa "Max".
 
         Pide un grupo grande: el botón mide unos 480x90. Sin esto, los trozos
         rojos de los iconos cuentan como botones y el bot pulsa donde no hay
-        nada que comprar.
+        nada que comprar. Los botones en `skip` ya fallaron y no se devuelven.
         """
-        return self.clusters(
-            image,
-            PURCHASE_BOX,
-            lambda p: 70 < p[0] < 140 and p[1] < 95 and 25 < p[2] < 115 and p[0] > p[1] + 30,
-            min_cells=90,
-        )
+        buttons = self.clusters(image, PURCHASE_BOX, _is_purchase, min_cells=90)
+        return [
+            point
+            for point in buttons
+            if not any(abs(point[0] - other[0]) < 80 and abs(point[1] - other[1]) < 80 for other in skip)
+        ]
 
     def pink_ratio(self, image, box) -> float:
         """Proporción de rosa fuerte en una zona (0..1)."""
@@ -469,7 +482,7 @@ class AdbFlow:
     def read_area(self, image=None, tries: int = 4) -> int | None:
         """Número de Start Area. Reintenta porque la cifra se dibuja animada."""
         if not self.area_reader.has_templates():
-            self.log.error(f"faltan las plantillas del area en {self.templates}: digit_0..9.png")
+            self.log.error(f"area templates missing in {self.templates}: digit_0..9.png")
             return None
         for attempt in range(tries):
             if image is None:
@@ -486,23 +499,23 @@ class AdbFlow:
         """Pulsa las flechas del menú hasta que el Start Area sea el pedido."""
         target = int(target or self.target_area or 0)
         if target <= 0:
-            return "sin area objetivo"
+            return "no target area"
         current = self.read_area(image)
         if current is None:
-            return "no pude leer el area"
+            return "could not read the area"
         self.log.info(f"area: {current} -> {target}")
         for _ in range(tries):
             if current == target:
-                return f"area en {target}"
+                return f"area at {target}"
             point = POINT_AREA_UP if target > current else POINT_AREA_DOWN
             self.adb.tap(*self._point(image, point))
             time.sleep(max(0.7, self.poll * 0.5))
             value = self.read_area()
             image = self.adb.screencap()
             if value is None or value == current:
-                return f"el area no cambia, se queda en {current}"
+                return f"the area does not change, still {current}"
             current = value
-        return f"area en {current}, queria {target}"
+        return f"area at {current}, wanted {target}"
 
     def mult_state_retry(self, image=None, tries: int = 6) -> str | None:
         """Estado del multiplicador. Reintenta: la caja se anima al abrir."""
@@ -522,12 +535,12 @@ class AdbFlow:
         pause = max(0.8, self.poll * 0.5)
         state = self.mult_state_retry(image)
         if state == "max":
-            self.log.info("tune-up: multiplicador ya en max")
+            self.log.info("tune-up: multiplier already at max")
             return image
         for _ in range(3):
             if state is None:
                 # Sin lectura no se pulsa a ciegas: el ciclo vuelve a x1.
-                self.log.warn("tune-up: no veo el multiplicador, no lo toco")
+                self.log.warn("tune-up: no multiplier on screen, leaving it alone")
                 return image
             self.adb.tap(*self._point(image, POINT_MULT))
             time.sleep(pause)
@@ -535,7 +548,7 @@ class AdbFlow:
             state = self.mult_state_retry(image)
             if state == "max":
                 break
-        self.log.info(f"tune-up: multiplicador en {state or '?'}")
+        self.log.info(f"tune-up: multiplier at {state or '?'}")
         return image
 
     def tuneup_targets(self, key: str):
@@ -567,16 +580,18 @@ class AdbFlow:
     def buy_current(self, image, tries: int = 12, pause: float | None = None) -> int:
         """Compra lo que se pueda en la pantalla actual del tune-up.
 
-        Corta cuando la pantalla no cambia: el botón sigue ahí (límite diario
-        alcanzado, oro agotado o nivel al máximo) pero la compra ya no ocurre.
+        Si un botón no cambia nada (límite diario, oro, o ya está al máximo) se
+        aparta y se prueba el siguiente de la misma pestaña. Así un objeto al
+        máximo no impide comprar los demás.
         """
         bought = 0
         pause = pause or max(1.0, self.poll * 0.6)
         if self.mult_state_retry(image) != "max":
             image = self.set_max_multiplier(image)
         quiet = 0
+        dead: list[tuple[int, int]] = []
         for _ in range(tries):
-            buttons = self.purchase_buttons(image)
+            buttons = self.purchase_buttons(image, dead)
             if not buttons:
                 break
             before = image
@@ -593,8 +608,11 @@ class AdbFlow:
                 continue
             quiet += 1
             if quiet >= 2:
-                self.log.info("tune-up: dos compras sin efecto, corto aquí")
-                break
+                dead.append(buttons[0])
+                quiet = 0
+                self.log.info(f"tune-up: {buttons[0]} buys nothing, trying another")
+        if dead:
+            self.log.info(f"tune-up: {len(dead)} button(s) bought nothing on this screen")
         return bought
 
     def shop_tuneup(self, image, tries: int = 16) -> int:
@@ -611,18 +629,22 @@ class AdbFlow:
                 image.save(self.log.dir / f"tuneup_{key}.png")
             targets = self.tuneup_targets(key)
             if targets is None:
-                self.log.info(f"tune-up: {name} sin items marcados, la salto")
+                self.log.info(f"tune-up: no items ticked for {name}, skipping it")
                 continue
             if not targets:
-                self.log.info(f"tune-up: pestaña {name}")
-                bought += self.buy_current(image, tries, pause)
+                self.log.info(f"tune-up: tab {name}")
+                got = self.buy_current(image, tries, pause)
+                self.log.info(f"tune-up: {name}: {got} purchase(s)")
+                bought += got
                 continue
             for label, point in targets:
-                self.log.info(f"tune-up: pestaña {name}, {label}")
+                self.log.info(f"tune-up: tab {name}, {label}")
                 self.adb.tap(*self._point(image, point))
                 time.sleep(pause)
                 image = self.adb.screencap()
-                bought += self.buy_current(image, tries, pause)
+                got = self.buy_current(image, tries, pause)
+                self.log.info(f"tune-up: {name}/{label}: {got} purchase(s)")
+                bought += got
         return bought
 
     def step(self, image, dry_run: bool = False) -> tuple[str, str]:
@@ -630,56 +652,56 @@ class AdbFlow:
         screen = self.classify(image)
         if screen == "battle":
             point = self._point(image, POINT_SKIP)
-            text = f"batalla: SKIP en {point}"
+            text = f"battle: SKIP at {point}"
         elif screen in ("victory", "summary"):
             point = self._point(image, POINT_NEXT)
-            text = f"{screen}: Next en {point}"
+            text = f"{screen}: Next at {point}"
         elif screen == "defeat":
             point = self._point(image, POINT_NEXT)
-            text = f"derrota: Next en {point}"
+            text = f"defeat: Next at {point}"
         elif screen == "relic":
             point = self._point(image, POINT_RELIC[self.relic_pick - 1])
-            text = f"reliquia: carta {self.relic_pick} en {point}"
+            text = f"relic: card {self.relic_pick} at {point}"
         elif screen == "helper":
             point = self._point(image, POINT_HELPER_TYPE[self.helper_type - 1])
-            text = f"ayudante: tipo {self.helper_type} en {point}"
+            text = f"helper: type {self.helper_type} at {point}"
         elif screen == "formation":
             point = self._point(image, POINT_OK)
-            text = f"formación: OK en {point}"
+            text = f"formation: OK at {point}"
         elif screen == "shop":
             point = self._point(image, POINT_LEAVE)
-            text = f"tienda: salir sin comprar en {point}"
+            text = f"shop: leave without buying at {point}"
         elif screen == "menu":
             point = self._point(image, POINT_PREPARE_TAP)
-            text = f"menú: preparar equipo en {point}"
+            text = f"menu: prepare the team at {point}"
         elif screen == "prep":
             point = self._point(image, POINT_EXPLORE)
-            text = f"equipo: explorar en {point}"
+            text = f"team: explore at {point}"
         elif screen == "tuneup":
             bought = 0
             if self.buy_tuneup and not dry_run:
                 bought = self.shop_tuneup(image)
                 image = self.adb.screencap()
             point = self._point(image, POINT_DONE)
-            text = f"tune-up: {bought} compra(s), luego Done en {point}"
+            text = f"tune-up: {bought} purchase(s), then Done at {point}"
         elif screen == "confirm":
             point = self._point(image, POINT_CONFIRM)
-            text = f"confirmación: OK en {point}"
+            text = f"confirm: OK at {point}"
         elif screen == "helper_list":
             buttons = self.join_buttons(image)
             if not buttons:
-                return screen, "ayudantes: no veo botones Join"
+                return screen, "helpers: no Join buttons in sight"
             index = min(self.helper_slot, len(buttons)) - 1
             point = buttons[index]
-            text = f"ayudante: Join #{index + 1} de {len(buttons)} en {point}"
+            text = f"helper: Join #{index + 1} of {len(buttons)} at {point}"
         elif screen == "route":
             routes = self.read_routes(image)
             best = self.choose_route(routes)
             if best is None:
-                return screen, "ruta: sin nodos legibles"
+                return screen, "route: no readable nodes"
             _, kind, score, point = best
             detail = ", ".join(f"{k}:{s:.2f}" for k, s, _ in routes)
-            text = f"ruta: {kind} ({score:.2f}) en {point} [{detail}]"
+            text = f"route: {kind} ({score:.2f}) at {point} [{detail}]"
             if not dry_run:
                 self.adb.tap(*point)
                 time.sleep(1.0)
@@ -687,7 +709,7 @@ class AdbFlow:
                 time.sleep(self.poll)
             return screen, text
         else:
-            return screen, "pantalla desconocida"
+            return screen, "unknown screen"
 
         if not dry_run:
             self.adb.tap(*point)
@@ -697,11 +719,11 @@ class AdbFlow:
     def run(
         self,
         dry_run: bool = False,
-        max_steps: int = 400,
         heal_below: int = 70,
         waits: int = 8,
         area: int = 0,
     ) -> str:
+        """Juega sin tope de pasos hasta que lo pares o la pantalla falle."""
         self.adb.connect()
         if area:
             self.target_area = int(area)
@@ -712,42 +734,43 @@ class AdbFlow:
             image = self.adb.screencap()
             if self.classify(image) == "menu":
                 if dry_run:
-                    self.log.info(f"area en pantalla: {self.read_area(image)}")
+                    self.log.info(f"area on screen: {self.read_area(image)}")
                 else:
                     result = self.select_area(image)
                     self.log.info(f"area: {result}")
-                    if result != f"area en {self.target_area}":
+                    if result != f"area at {self.target_area}":
                         # Sin el area pedida no se empieza: seria otra zona.
-                        image.save(self.log.dir / "area_fallo.png")
+                        image.save(self.log.dir / "area_fail.png")
                         return f"area: {result}"
-        for step in range(1, max_steps + 1):
+        step = 0
+        while True:
+            step += 1
             image = self.adb.screencap()
             screen, text = self.step(image, dry_run=dry_run)
             if text == last:
                 repeats += 1
                 if repeats >= 6:
-                    self.log.warn(f"la misma acción {repeats} veces seguidas: corto")
-                    return "sin progreso"
+                    self.log.warn(f"same action {repeats} times in a row: stopping")
+                    return "no progress"
             else:
                 last, repeats = text, 0
             if screen == "unknown":
                 # Animaciones de entrada y cargas: esperar antes de rendirse.
                 for attempt in range(1, waits + 1):
-                    self.log.info(f"pantalla sin botones conocidos, espero ({attempt}/{waits})")
+                    self.log.info(f"unknown screen, waiting ({attempt}/{waits})")
                     time.sleep(self.poll)
                     image = self.adb.screencap()
                     screen, text = self.step(image, dry_run=dry_run)
                     if screen != "unknown":
                         break
                 if screen == "unknown":
-                    path = self.log.dir / f"desconocida-{step}.png"
+                    path = self.log.dir / f"unknown-{step}.png"
                     image.save(path)
-                    self.log.warn(f"pantalla desconocida, guardada en {path}")
-                    return "pantalla desconocida"
-            self.log.step(f"paso {step}: {text}")
+                    self.log.warn(f"unknown screen, saved to {path}")
+                    return "unknown screen"
+            self.log.step(f"step {step}: {text}")
             if screen == "defeat":
                 time.sleep(self.poll)
-                return "derrota: fin de la corrida"
+                return "defeat: end of the run"
             if dry_run:
                 return f"dry-run: {screen}"
-        return "tope de pasos"

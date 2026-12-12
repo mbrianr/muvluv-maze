@@ -75,7 +75,7 @@ def main(argv=None) -> int:
             target_area=int(cfg_mod.get(cfg, "adb.target_area", 0) or 0),
             tuneup_items=cfg_mod.get(cfg, "tuneup.items", {}) or {},
         )
-        log.info(f"conductor: adb {flow.adb.serial} ({flow.adb.package})")
+        log.info(f"driver: adb {flow.adb.serial} ({flow.adb.package})")
         if args.driver_info:
             log.info(flow.adb.connect())
             log.info(flow.adb.devices())
@@ -83,14 +83,13 @@ def main(argv=None) -> int:
         try:
             reason = flow.run(
                 dry_run=dry_run,
-                max_steps=max_commands,
                 heal_below=heal_below,
                 area=int(cfg_mod.get(cfg, "adb.target_area", 0) or 0),
             )
         except KeyboardInterrupt:
-            log.warn("parado por el usuario")
+            log.warn("stopped by the user")
             return 130
-        log.info(f"fin: {reason}")
+        log.info(f"end: {reason}")
         return 0 if reason.startswith("dry-run") else 1
 
     from drivers.api_driver import ApiDriver
@@ -98,7 +97,7 @@ def main(argv=None) -> int:
 
     headers = cfg_mod.get(cfg, "api.headers", {}) or {}
     if not headers:
-        log.error("no hay token: corre 'python tools/grab_token.py' o llena api.headers en config.local.yaml")
+        log.error("no token: run 'python tools/grab_token.py' or fill api.headers in config.local.yaml")
         return 2
     driver = ApiDriver(
         base_url=cfg_mod.get(cfg, "api.base_url", "https://www.liminalprotocol.com"),
@@ -111,7 +110,7 @@ def main(argv=None) -> int:
             float(cfg_mod.get(cfg, "api.delay_max", 1.4)),
         ),
     )
-    log.info(f"conductor: {driver.describe()}")
+    log.info(f"driver: {driver.describe()}")
 
     if args.driver_info:
         try:
@@ -119,7 +118,7 @@ def main(argv=None) -> int:
         except Exception as exc:  # noqa: BLE001 - solo diagnóstico
             log.error(str(exc))
             return 1
-        log.info("token válido" if state is not None else "respuesta vacía")
+        log.info("token valid" if state is not None else "empty response")
         return 0
 
     engine = Engine(
@@ -142,7 +141,7 @@ def main(argv=None) -> int:
                 until_max=bool(args.until_max),
             )
     except KeyboardInterrupt:
-        log.warn("parado por el usuario")
+        log.warn("stopped by the user")
         return 130
     except Exception as exc:  # noqa: BLE001 - el usuario necesita ver el motivo
         log.error(str(exc))
